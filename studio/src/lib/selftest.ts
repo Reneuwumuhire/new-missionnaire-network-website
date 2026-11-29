@@ -560,10 +560,15 @@ export async function runAudioSelftest(): Promise<void> {
 	await say(`AUDIOTEST ${ok ? 'OK' : 'FAIL'} — terminé`);
 }
 
-export async function runSelftest(target: string, canvas: () => HTMLCanvasElement | null, audio: () => MediaStreamTrack | undefined) {
+export async function runSelftest(
+	target: string,
+	canvas: () => HTMLCanvasElement | null,
+	audio: () => MediaStreamTrack | undefined
+) {
 	const [mainUrl, heldUrl] = target.split(',');
-	restoreMainUrl = mainUrl;
-	target = mainUrl;
+	const [primaryUrl, stalledUrl] = mainUrl.split('|');
+	restoreMainUrl = primaryUrl;
+	target = primaryUrl;
 	await say(`SELFTEST target=${target}${heldUrl ? ` held=${heldUrl}` : ''}`);
 
 	// A scene with no camera or screen source: nothing that would sit on an OS
@@ -592,7 +597,9 @@ export async function runSelftest(target: string, canvas: () => HTMLCanvasElemen
 		return;
 	}
 
-	await startBroadcast(el, audio(), [{ name: 'selftest', url: target }]);
+	const destinations = [{ name: 'selftest', url: target }];
+	if (stalledUrl) destinations.push({ name: 'stalled', url: stalledUrl });
+	await startBroadcast(el, audio(), destinations);
 	if (broadcast.error) {
 		await say(`SELFTEST FAIL au démarrage: ${broadcast.error}`);
 		return;
@@ -600,7 +607,7 @@ export async function runSelftest(target: string, canvas: () => HTMLCanvasElemen
 	await say(`SELFTEST diffusion démarrée cmd=${broadcast.command.join(' ')}`);
 
 	const t0 = Date.now();
-	for (let i = 1; i <= 8; i++) {
+	for (let i = 1; i <= (stalledUrl ? 15 : 8); i++) {
 		await wait(1000);
 		const st = broadcast.stats;
 		await say(
@@ -616,6 +623,19 @@ export async function runSelftest(target: string, canvas: () => HTMLCanvasElemen
 	await say(
 		`SELFTEST targets ${broadcast.targets.map((target) => `${target.name}:${target.state}`).join(', ') || 'none'} phase=${broadcast.phase}`
 	);
+	if (stalledUrl) {
+		const healthy = broadcast.targets.some(
+			(target) => target.name === 'selftest' && target.state === 'live'
+		);
+		const retrying = broadcast.targets.some(
+			(target) => target.name === 'stalled' && target.state === 'reconnecting'
+		);
+		const ok =
+			healthy && retrying && broadcast.captureState === 'healthy' && Boolean(stats && stats.frames > 30);
+		await stopBroadcast();
+		await say(`SELFTEST stalled publisher ${ok ? 'OK' : 'FAIL'}`);
+		return;
+	}
 	if (broadcast.error) await say(`SELFTEST erreur: ${broadcast.error}`);
 	for (const line of broadcast.log.slice(-8)) await say(`SELFTEST ffmpeg| ${line}`);
 

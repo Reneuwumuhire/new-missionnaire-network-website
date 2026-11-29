@@ -534,6 +534,12 @@ impl Encoder {
 					_ => break -1,
 				}
 			};
+			if code != 0 {
+				let _ = app.state::<Logs>().append("ffmpeg", &format!(
+					"{event_group} encoder exited (run={run_id}, code={code}, frames={}, speed={:.2}, capture_backpressure={})",
+					stats.frames, stats.speed, watched_backpressure.load(Ordering::Relaxed),
+				));
+			}
 			let _ = app.emit("stream://exited", serde_json::json!({
 				"group": event_group, "runId": run_id, "code": code, "log": tail
 			}));
