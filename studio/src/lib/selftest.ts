@@ -631,7 +631,7 @@ export async function runSelftest(
 			(target) => target.name === 'stalled' && target.state === 'reconnecting'
 		);
 		const ok =
-			healthy && retrying && broadcast.recoveries === 0 && Boolean(stats && stats.frames > 30);
+			healthy && retrying && broadcast.captureState === 'healthy' && Boolean(stats && stats.frames > 30);
 		await stopBroadcast();
 		await say(`SELFTEST stalled publisher ${ok ? 'OK' : 'FAIL'}`);
 		return;
