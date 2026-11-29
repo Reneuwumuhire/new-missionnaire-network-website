@@ -26,7 +26,7 @@ try {
     $healthyPort = $reserve.LocalEndpoint.Port
     $reserve.Stop()
     $healthyUrl = "rtmp://127.0.0.1:$healthyPort/live/smoke"
-    $receiver = Start-Process $ffmpeg -ArgumentList "-v warning -nostdin -listen 1 -i $healthyUrl -map 0:v:0 -c copy -progress pipe:1 -f null -" -RedirectStandardOutput $progress -RedirectStandardError $receiverLog -PassThru -WindowStyle Hidden
+    $receiver = Start-Process $ffmpeg -ArgumentList "-v warning -nostdin -listen 1 -i $healthyUrl -map 0:v:0 -progress pipe:1 -f null -" -RedirectStandardOutput $progress -RedirectStandardError $receiverLog -PassThru -WindowStyle Hidden
     $env:STUDIO_SELFTEST = "$healthyUrl|rtmp://127.0.0.1:$stalledPort/live/stalled"
     $studio = Start-Process $app -PassThru
     $deadline = [DateTime]::UtcNow.AddSeconds(70)
@@ -38,7 +38,7 @@ try {
         if ($studio.HasExited) { throw "Installed Studio exited with $($studio.ExitCode)" }
     } while ([DateTime]::UtcNow -lt $deadline)
     if (-not ($logs -match 'SELFTEST stalled publisher OK')) { throw 'Timed out waiting for Studio self-test' }
-    $received = Get-Content $progress | Select-String '^frame=\s*([0-9]+)$' | Select-Object -Last 1
+    $received = Get-Content $progress | Select-String '^frame=\s*([0-9]+)\s*$' | Select-Object -Last 1
     if (-not $received -or [int]$received.Matches[0].Groups[1].Value -le 30) {
         throw 'Healthy RTMP receiver did not receive more than 30 video frames'
     }
