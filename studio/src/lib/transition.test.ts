@@ -5,12 +5,38 @@ import {
 	selectScene,
 	setStudioMode,
 	snapshotForProgram,
+	startRenderLoop,
 	takeToProgram,
 	toggleProgramBlack,
 	transitionPlan
 } from './compositor';
 import { mediaHandleKey } from './media.svelte';
 import { makeLayer, programScene, studio, transportLayer } from './state.svelte';
+
+it('renders only once per output frame when the display tick arrives early', () => {
+	let next: FrameRequestCallback = () => {};
+	vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+		next = callback;
+		return 1;
+	});
+	vi.stubGlobal('cancelAnimationFrame', vi.fn());
+	vi.stubGlobal('document', {
+		visibilityState: 'visible',
+		addEventListener: vi.fn(),
+		removeEventListener: vi.fn()
+	});
+	const fillRect = vi.fn();
+	const ctx = { canvas: { width: 2, height: 2 }, save: vi.fn(), restore: vi.fn(), fillRect };
+	const canvas = { getContext: () => ctx } as unknown as HTMLCanvasElement;
+	const stop = startRenderLoop(canvas, () => 'missing-scene', false, () => 30);
+	try {
+		for (const now of [32.5, 49.17, 65.83, 82.5, 99.17]) next(now);
+		expect(fillRect).toHaveBeenCalledTimes(3);
+	} finally {
+		stop();
+		vi.unstubAllGlobals();
+	}
+});
 
 describe('transitionPlan', () => {
 	it('fades between two different scenes', () => {

@@ -496,12 +496,11 @@ export function startRenderLoop(
 	const tick = (now: number) => {
 		if (stopped) return;
 		const interval = 1000 / Math.max(1, fps());
-		if (now - last >= interval - 1) {
-			// Carry the leftover instead of snapping to `now`: on a display whose
-			// refresh is not a multiple of the target (100 Hz against 30 fps) the
-			// error compounds and every render slips to the next tick — 25 fps
-			// delivered for 30 asked. Keeping the phase averages out to the target.
-			last = now - ((now - last) % interval);
+		const elapsed = now - last + 1;
+		if (elapsed >= interval) {
+			// Use the same 1 ms tolerance to advance the schedule so an early
+			// display tick consumes its frame instead of rendering it twice.
+			last += Math.floor(elapsed / interval) * interval;
 			renderFrame(ctx, sceneId(), withTransition);
 			if (withTransition) frames++;
 		}
