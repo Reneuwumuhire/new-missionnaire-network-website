@@ -15,7 +15,7 @@ import {
 } from './broadcast.svelte';
 import { frameCount, onAirSceneId, renderFrame, takeToProgram } from './compositor';
 import { THEMES, applyTheme, theme } from './i18n.svelte';
- import {
+import {
 	DESKTOP_AUDIO,
 	appAudio,
 	capturingApp,
@@ -25,7 +25,7 @@ import { THEMES, applyTheme, theme } from './i18n.svelte';
 	startAppAudio,
 	stopAppAudio
 } from './appaudio.svelte';
- import type { Mixer } from './mixer';
+import type { Mixer } from './mixer';
 import { toDb } from './meter';
 import { handleFor, listDevices, openFile, openMic, openStream, release } from './media.svelte';
 import { followMedia, timedPositionMs } from './lyrics.svelte';
@@ -50,16 +50,28 @@ async function checkFade(canvas: HTMLCanvasElement) {
 		type: studio.settings.transitionType,
 		ms: studio.settings.transitionMs
 	};
-	const black = { id: id(), name: '__fade_from', layers: [makeLayer('color', 'a', { color: '#000000' })] };
-	const white = { id: id(), name: '__fade_to', layers: [makeLayer('color', 'b', { color: '#ffffff' })] };
+	const black = {
+		id: id(),
+		name: '__fade_from',
+		layers: [makeLayer('color', 'a', { color: '#000000' })]
+	};
+	const white = {
+		id: id(),
+		name: '__fade_to',
+		layers: [makeLayer('color', 'b', { color: '#ffffff' })]
+	};
 	studio.scenes = [...studio.scenes, black, white];
 	studio.settings.transitionType = 'fade';
 	studio.settings.transitionMs = 1000;
 
 	const context = canvas.getContext('2d');
 	const sample = () => {
-		const data = context?.getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1)
-			.data;
+		const data = context?.getImageData(
+			Math.floor(canvas.width / 2),
+			Math.floor(canvas.height / 2),
+			1,
+			1
+		).data;
 		return data ? data[0] : -1;
 	};
 
@@ -84,7 +96,9 @@ async function checkFade(canvas: HTMLCanvasElement) {
 	const after = sample();
 
 	const blended = before < 40 && after > 215 && middle > 60 && middle < 200;
-	await say(`SELFTEST fade before=${before} middle=${middle} after=${after} ${blended ? 'BLENDED' : 'NOT BLENDED'}`);
+	await say(
+		`SELFTEST fade before=${before} middle=${middle} after=${after} ${blended ? 'BLENDED' : 'NOT BLENDED'}`
+	);
 
 	// Fade to black goes white → black → white: the quarter and three-quarter
 	// points must both be darker than either end.
@@ -120,7 +134,9 @@ async function checkFade(canvas: HTMLCanvasElement) {
 		const off = probe(Math.floor(canvas.width * 0.2));
 		studio.settings.barsWhenNoSource = true;
 		const ok = white === '255,255,255' && yellow === '255,255,0' && off === '0,0,0';
-		await say(`SELFTEST bars white=${white} yellow=${yellow} disabled=${off} ${ok ? 'OK' : 'WRONG'}`);
+		await say(
+			`SELFTEST bars white=${white} yellow=${yellow} disabled=${off} ${ok ? 'OK' : 'WRONG'}`
+		);
 	}
 
 	studio.scenes = restore.scenes;
@@ -231,7 +247,9 @@ export async function runAudioSelftest(): Promise<void> {
 	const tone = Math.max(...bus.peaks('__tone'));
 	const toneDb = toDb(tone);
 	const meterOk = Math.abs(toneDb + 20) < 3;
-	await say(`AUDIOTEST meter tone=${toneDb.toFixed(1)}dB expected=-20dB ${meterOk ? 'OK' : 'WRONG'}`);
+	await say(
+		`AUDIOTEST meter tone=${toneDb.toFixed(1)}dB expected=-20dB ${meterOk ? 'OK' : 'WRONG'}`
+	);
 	if (!meterOk) ok = false;
 
 	// Stereo, or dual mono? Hard-panning the tone must show on one bar only. If
@@ -331,7 +349,9 @@ export async function runAudioSelftest(): Promise<void> {
 			await stopAppAudio(bus, '__selftest_app2');
 		}
 		await stopAppAudio(bus, '__selftest_app');
-		await say(`AUDIOTEST appaudio after-stop capturing=${appAudio.capturing.length} strip=${bus.has('__selftest_app')}`);
+		await say(
+			`AUDIOTEST appaudio after-stop capturing=${appAudio.capturing.length} strip=${bus.has('__selftest_app')}`
+		);
 
 		// The whole desktop, which is what a shared screen sounds like.
 		received.bytes = 0;
@@ -441,7 +461,9 @@ export async function runAudioSelftest(): Promise<void> {
 	const second = addAudioInput();
 	await wait(2500);
 	const secondUp = Boolean(handleFor(second.id)?.stream) && bus.has(second.id);
-	await say(`AUDIOTEST input add=${firstUp} delete-then-add=${secondUp} label=${JSON.stringify(handleFor(second.id)?.stream?.getAudioTracks()[0]?.label ?? '')}`);
+	await say(
+		`AUDIOTEST input add=${firstUp} delete-then-add=${secondUp} label=${JSON.stringify(handleFor(second.id)?.stream?.getAudioTracks()[0]?.label ?? '')}`
+	);
 
 	// Choosing a device again is the same call the select makes. The strip is
 	// kept alive across the gap because it is global, so the mixer has to notice
@@ -560,10 +582,15 @@ export async function runAudioSelftest(): Promise<void> {
 	await say(`AUDIOTEST ${ok ? 'OK' : 'FAIL'} — terminé`);
 }
 
-export async function runSelftest(target: string, canvas: () => HTMLCanvasElement | null, audio: () => MediaStreamTrack | undefined) {
+export async function runSelftest(
+	target: string,
+	canvas: () => HTMLCanvasElement | null,
+	audio: () => MediaStreamTrack | undefined
+) {
 	const [mainUrl, heldUrl] = target.split(',');
-	restoreMainUrl = mainUrl;
-	target = mainUrl;
+	const [primaryUrl, stalledUrl] = mainUrl.split('|');
+	restoreMainUrl = primaryUrl;
+	target = primaryUrl;
 	await say(`SELFTEST target=${target}${heldUrl ? ` held=${heldUrl}` : ''}`);
 
 	// A scene with no camera or screen source: nothing that would sit on an OS
@@ -592,7 +619,9 @@ export async function runSelftest(target: string, canvas: () => HTMLCanvasElemen
 		return;
 	}
 
-	await startBroadcast(el, audio(), [{ name: 'selftest', url: target }]);
+	const destinations = [{ name: 'selftest', url: target }];
+	if (stalledUrl) destinations.push({ name: 'stalled', url: stalledUrl });
+	await startBroadcast(el, audio(), destinations);
 	if (broadcast.error) {
 		await say(`SELFTEST FAIL au démarrage: ${broadcast.error}`);
 		return;
@@ -600,7 +629,7 @@ export async function runSelftest(target: string, canvas: () => HTMLCanvasElemen
 	await say(`SELFTEST diffusion démarrée cmd=${broadcast.command.join(' ')}`);
 
 	const t0 = Date.now();
-	for (let i = 1; i <= 8; i++) {
+	for (let i = 1; i <= (stalledUrl ? 15 : 8); i++) {
 		await wait(1000);
 		const st = broadcast.stats;
 		await say(
@@ -616,6 +645,19 @@ export async function runSelftest(target: string, canvas: () => HTMLCanvasElemen
 	await say(
 		`SELFTEST targets ${broadcast.targets.map((target) => `${target.name}:${target.state}`).join(', ') || 'none'} phase=${broadcast.phase}`
 	);
+	if (stalledUrl) {
+		const healthy = broadcast.targets.some(
+			(target) => target.name === 'selftest' && target.state === 'live'
+		);
+		const retrying = broadcast.targets.some(
+			(target) => target.name === 'stalled' && target.state === 'reconnecting'
+		);
+		const ok =
+			healthy && retrying && broadcast.recoveries === 0 && Boolean(stats && stats.frames > 30);
+		await stopBroadcast();
+		await say(`SELFTEST stalled publisher ${ok ? 'OK' : 'FAIL'}`);
+		return;
+	}
 	if (broadcast.error) await say(`SELFTEST erreur: ${broadcast.error}`);
 	for (const line of broadcast.log.slice(-8)) await say(`SELFTEST ffmpeg| ${line}`);
 
@@ -750,10 +792,12 @@ export async function runFetchSelftest(): Promise<void> {
 	// With picture, because the canvas check needs something to draw.
 	try {
 		const started = performance.now();
-		const found = await invoke<{ token: string; title: string; duration: number; reduced: boolean }>(
-			'resolve_media',
-			{ url: SHORT, audioOnly: false }
-		);
+		const found = await invoke<{
+			token: string;
+			title: string;
+			duration: number;
+			reduced: boolean;
+		}>('resolve_media', { url: SHORT, audioOnly: false });
 		await say(
 			`FETCHTEST resolve title=${JSON.stringify(found.title)} token=${found.token} reduced=${found.reduced} in=${Math.round(performance.now() - started)}ms`
 		);

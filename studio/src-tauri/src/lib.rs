@@ -868,7 +868,15 @@ pub fn run() {
 		.setup(|app| {
 			let dir = app.path().app_log_dir().map_err(|error| error.to_string())?;
 			let logs = diagnostics::Logs::new(dir);
-			if let Err(error) = logs.append("studio", &format!("Started version {}", app.package_info().version)) {
+			let platform = std::env::consts::OS.to_owned();
+			#[cfg(windows)]
+			let platform = {
+				let version = windows_version::OsVersion::current();
+				format!("{platform} {}.{}.{}", version.major, version.minor, version.build)
+			};
+			if let Err(error) = logs.append("studio", &format!(
+				"Started version {} ({platform}, {})", app.package_info().version, std::env::consts::ARCH,
+			)) {
 				eprintln!("[studio] unable to write diagnostics: {error}");
 			}
 			app.manage(logs);
