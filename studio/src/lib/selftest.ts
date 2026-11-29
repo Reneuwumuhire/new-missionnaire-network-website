@@ -15,7 +15,7 @@ import {
 } from './broadcast.svelte';
 import { frameCount, onAirSceneId, renderFrame, takeToProgram } from './compositor';
 import { THEMES, applyTheme, theme } from './i18n.svelte';
-import {
+ import {
 	DESKTOP_AUDIO,
 	appAudio,
 	capturingApp,
@@ -25,7 +25,7 @@ import {
 	startAppAudio,
 	stopAppAudio
 } from './appaudio.svelte';
-import type { Mixer } from './mixer';
+ import type { Mixer } from './mixer';
 import { toDb } from './meter';
 import { handleFor, listDevices, openFile, openMic, openStream, release } from './media.svelte';
 import { followMedia, timedPositionMs } from './lyrics.svelte';
@@ -50,28 +50,16 @@ async function checkFade(canvas: HTMLCanvasElement) {
 		type: studio.settings.transitionType,
 		ms: studio.settings.transitionMs
 	};
-	const black = {
-		id: id(),
-		name: '__fade_from',
-		layers: [makeLayer('color', 'a', { color: '#000000' })]
-	};
-	const white = {
-		id: id(),
-		name: '__fade_to',
-		layers: [makeLayer('color', 'b', { color: '#ffffff' })]
-	};
+	const black = { id: id(), name: '__fade_from', layers: [makeLayer('color', 'a', { color: '#000000' })] };
+	const white = { id: id(), name: '__fade_to', layers: [makeLayer('color', 'b', { color: '#ffffff' })] };
 	studio.scenes = [...studio.scenes, black, white];
 	studio.settings.transitionType = 'fade';
 	studio.settings.transitionMs = 1000;
 
 	const context = canvas.getContext('2d');
 	const sample = () => {
-		const data = context?.getImageData(
-			Math.floor(canvas.width / 2),
-			Math.floor(canvas.height / 2),
-			1,
-			1
-		).data;
+		const data = context?.getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1)
+			.data;
 		return data ? data[0] : -1;
 	};
 
@@ -96,9 +84,7 @@ async function checkFade(canvas: HTMLCanvasElement) {
 	const after = sample();
 
 	const blended = before < 40 && after > 215 && middle > 60 && middle < 200;
-	await say(
-		`SELFTEST fade before=${before} middle=${middle} after=${after} ${blended ? 'BLENDED' : 'NOT BLENDED'}`
-	);
+	await say(`SELFTEST fade before=${before} middle=${middle} after=${after} ${blended ? 'BLENDED' : 'NOT BLENDED'}`);
 
 	// Fade to black goes white → black → white: the quarter and three-quarter
 	// points must both be darker than either end.
@@ -134,9 +120,7 @@ async function checkFade(canvas: HTMLCanvasElement) {
 		const off = probe(Math.floor(canvas.width * 0.2));
 		studio.settings.barsWhenNoSource = true;
 		const ok = white === '255,255,255' && yellow === '255,255,0' && off === '0,0,0';
-		await say(
-			`SELFTEST bars white=${white} yellow=${yellow} disabled=${off} ${ok ? 'OK' : 'WRONG'}`
-		);
+		await say(`SELFTEST bars white=${white} yellow=${yellow} disabled=${off} ${ok ? 'OK' : 'WRONG'}`);
 	}
 
 	studio.scenes = restore.scenes;
@@ -247,9 +231,7 @@ export async function runAudioSelftest(): Promise<void> {
 	const tone = Math.max(...bus.peaks('__tone'));
 	const toneDb = toDb(tone);
 	const meterOk = Math.abs(toneDb + 20) < 3;
-	await say(
-		`AUDIOTEST meter tone=${toneDb.toFixed(1)}dB expected=-20dB ${meterOk ? 'OK' : 'WRONG'}`
-	);
+	await say(`AUDIOTEST meter tone=${toneDb.toFixed(1)}dB expected=-20dB ${meterOk ? 'OK' : 'WRONG'}`);
 	if (!meterOk) ok = false;
 
 	// Stereo, or dual mono? Hard-panning the tone must show on one bar only. If
@@ -349,9 +331,7 @@ export async function runAudioSelftest(): Promise<void> {
 			await stopAppAudio(bus, '__selftest_app2');
 		}
 		await stopAppAudio(bus, '__selftest_app');
-		await say(
-			`AUDIOTEST appaudio after-stop capturing=${appAudio.capturing.length} strip=${bus.has('__selftest_app')}`
-		);
+		await say(`AUDIOTEST appaudio after-stop capturing=${appAudio.capturing.length} strip=${bus.has('__selftest_app')}`);
 
 		// The whole desktop, which is what a shared screen sounds like.
 		received.bytes = 0;
@@ -461,9 +441,7 @@ export async function runAudioSelftest(): Promise<void> {
 	const second = addAudioInput();
 	await wait(2500);
 	const secondUp = Boolean(handleFor(second.id)?.stream) && bus.has(second.id);
-	await say(
-		`AUDIOTEST input add=${firstUp} delete-then-add=${secondUp} label=${JSON.stringify(handleFor(second.id)?.stream?.getAudioTracks()[0]?.label ?? '')}`
-	);
+	await say(`AUDIOTEST input add=${firstUp} delete-then-add=${secondUp} label=${JSON.stringify(handleFor(second.id)?.stream?.getAudioTracks()[0]?.label ?? '')}`);
 
 	// Choosing a device again is the same call the select makes. The strip is
 	// kept alive across the gap because it is global, so the mixer has to notice
@@ -792,12 +770,10 @@ export async function runFetchSelftest(): Promise<void> {
 	// With picture, because the canvas check needs something to draw.
 	try {
 		const started = performance.now();
-		const found = await invoke<{
-			token: string;
-			title: string;
-			duration: number;
-			reduced: boolean;
-		}>('resolve_media', { url: SHORT, audioOnly: false });
+		const found = await invoke<{ token: string; title: string; duration: number; reduced: boolean }>(
+			'resolve_media',
+			{ url: SHORT, audioOnly: false }
+		);
 		await say(
 			`FETCHTEST resolve title=${JSON.stringify(found.title)} token=${found.token} reduced=${found.reduced} in=${Math.round(performance.now() - started)}ms`
 		);

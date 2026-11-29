@@ -105,7 +105,7 @@ impl PacketHub {
 				};
 				let mut was_live = false;
 				let outcome = first.map(|first| {
-					publish(&bin, &args, first, rx, queued_bytes, || {
+					publish(&bin, &args, first, rx, queued_bytes.clone(), || {
 						worker.stopped.load(Relaxed) || overflowed.load(Relaxed)
 					}, || {
 						was_live = true;
