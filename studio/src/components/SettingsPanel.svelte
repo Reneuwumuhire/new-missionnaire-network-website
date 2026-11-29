@@ -101,9 +101,6 @@
 	onMount(async () => {
 		try {
 			ffmpeg = await invoke<FfmpegInfo>('check_ffmpeg');
-			if (!ffmpeg.hardware_h264 && draft.settings.encoder === 'hardware') {
-				draft.settings.encoder = 'software';
-			}
 		} catch (err) {
 			ffmpegError = String(err);
 		}
@@ -319,7 +316,7 @@
 								class="studio-chip flex-1 {draft.settings.encoder === 'hardware'
 									? 'bg-primary/20 text-accent'
 									: ''}"
-								disabled={ffmpeg ? !ffmpeg.hardware_h264 : false}
+								disabled={!ffmpeg?.hardware_h264}
 								onclick={() => {
 									draft.settings.encoder = 'hardware';
 								}}>{t('settings.hardware')}</button
@@ -333,7 +330,9 @@
 								}}>{t('settings.software')}</button
 							>
 						</div>
-						<p class="mt-1 text-[12px] text-muted">{t('settings.encoderHint')}</p>
+						<p class="mt-1 text-[12px] text-muted">
+							{t(ffmpeg && !ffmpeg.hardware_h264 ? 'settings.hardwareUnavailable' : 'settings.encoderHint')}
+						</p>
 					</div>
 				{/if}
 

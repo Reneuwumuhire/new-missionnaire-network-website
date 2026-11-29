@@ -464,7 +464,8 @@ const fr: Record<keyof typeof en, string> = {
 	'settings.encoder': 'Encodeur',
 	'settings.hardware': 'Matériel',
 	'settings.software': 'Logiciel (x264)',
-	'settings.encoderHint': 'Matériel décharge le processeur. Passez en logiciel si l’image saccade.',
+	'settings.encoderHint': 'L’encodage matériel réduit la charge du processeur. Studio utilise x264 si le matériel est indisponible.',
+	'settings.hardwareUnavailable': 'Aucun encodeur matériel H.264 compatible n’est disponible. Studio utilisera x264.',
 	'settings.resetLayout': 'Réinitialiser les panneaux',
 	'settings.layoutHint':
 		'Faites glisser les séparateurs entre les panneaux pour les redimensionner.',

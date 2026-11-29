@@ -212,8 +212,9 @@ mod url_tests {
 }
 
 #[tauri::command]
-fn check_ffmpeg() -> Result<FfmpegInfo, String> {
-	ffmpeg::probe_ffmpeg()
+async fn check_ffmpeg() -> Result<FfmpegInfo, String> {
+	tauri::async_runtime::spawn_blocking(ffmpeg::probe_ffmpeg)
+		.await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -243,19 +244,19 @@ async fn extract_reference_features(path: String) -> Result<reference::Reference
 struct ManualRecorder(Encoder);
 
 #[tauri::command]
-fn start_stream(
+async fn start_stream(
 	app: AppHandle,
-	encoder: State<'_, Encoder>,
-	manual: State<'_, ManualRecorder>,
 	config: StreamConfig,
 	group: String,
 ) -> Result<StartedStream, String> {
-	let (command, local_recording_path, run_id) = if group == "recording" {
-		manual.0.start(&app, config, &group)?
-	} else {
-		encoder.start(&app, config, &group)?
-	};
-	Ok(StartedStream { command, local_recording_path, run_id })
+	tauri::async_runtime::spawn_blocking(move || {
+		let (command, local_recording_path, run_id) = if group == "recording" {
+			app.state::<ManualRecorder>().0.start(&app, config, &group)?
+		} else {
+			app.state::<Encoder>().start(&app, config, &group)?
+		};
+		Ok(StartedStream { command, local_recording_path, run_id })
+	}).await.map_err(|error| error.to_string())?
 }
 
 fn studio_post(body: String, authorization: String, base_url: String, path: &str) -> Result<String, String> {

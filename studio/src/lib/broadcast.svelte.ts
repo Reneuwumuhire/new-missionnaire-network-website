@@ -145,6 +145,7 @@ interface StreamConfig {
 	video_bitrate_kbps: number;
 	audio_bitrate_kbps: number;
 	encoder: string;
+	video_size?: [number, number];
 	has_audio: boolean;
 	record_local: boolean;
 	feed_held: boolean;
@@ -479,6 +480,7 @@ export async function startBroadcast(
 
 		const config: StreamConfig = {
 			container: containerOf(mime),
+			video_size: [canvas.width, canvas.height],
 			targets: enabled,
 			fps: settings.fps,
 			video_bitrate_kbps: settings.videoBitrateKbps,
@@ -900,6 +902,7 @@ async function changeManualRecording(canvas: HTMLCanvasElement, audio?: MediaStr
 					group: 'recording',
 					config: {
 						container: containerOf(mime),
+						video_size: [canvas.width, canvas.height],
 						targets: [],
 						fps: settings.fps,
 						video_bitrate_kbps: settings.videoBitrateKbps,
