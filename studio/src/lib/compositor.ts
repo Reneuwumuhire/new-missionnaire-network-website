@@ -476,10 +476,9 @@ export function renderFrame(
 /** Drives renderFrame at the configured fps. Returns a stop function.
  *
  *  WebKit stops requestAnimationFrame outright once the page is hidden, so the
- *  loop falls back to a timer — which WebKit throttles to about 1 Hz, but a
- *  stuttering picture beats a frozen one. macOS window-occlusion detection is
- *  disabled at startup (see src-tauri/src/lib.rs) so merely covering the window
- *  does not count as hidden; minimising it still does. */
+ *  loop falls back to a timer. Studio disables WebKit's hidden-page timer
+ *  throttling when the macOS webview supports it. Covering the window does
+ *  not count as hidden, because occlusion detection is disabled at startup. */
 export function startRenderLoop(
 	canvas: HTMLCanvasElement,
 	sceneId: () => string,

@@ -877,6 +877,22 @@ pub fn run() {
 			// window that never activates is reported as hidden by WebKit, which
 			// throttles the compositor down to a frame a second.
 			if let Some(window) = app.get_webview_window("main") {
+				#[cfg(target_os = "macos")]
+				let _ = window.with_webview(|webview| {
+					use objc2::{msg_send, sel};
+					use objc2::runtime::{AnyObject, Bool};
+					// Tauri's inactive scheduling policy leaves WebKit's hidden-page
+					// DOM timer alignment enabled, which limits minimized Program to 1 fps.
+					unsafe {
+						let view = webview.inner().cast::<AnyObject>();
+						let config: *mut AnyObject = msg_send![view, configuration];
+						let prefs: *mut AnyObject = msg_send![config, preferences];
+						let supports: Bool = msg_send![prefs, respondsToSelector: sel!(_setHiddenPageDOMTimerThrottlingEnabled:)];
+						if supports.as_bool() {
+							let _: () = msg_send![prefs, _setHiddenPageDOMTimerThrottlingEnabled: Bool::NO];
+						}
+					}
+				});
 				let _ = window.set_focus();
 			}
 			Ok(())

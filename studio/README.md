@@ -348,9 +348,9 @@ is platform-independent.
 
 ## Things worth knowing
 
-- **Don't minimise the window while live.** WebKit stops the render loop for a
-  hidden page and the picture freezes. Merely _covering_ the window is fine —
-  macOS occlusion detection is switched off at startup for exactly this reason.
+- **Rehearse minimising before going live.** Program switches to a timer while
+  minimised. Studio disables hidden-page timer throttling where macOS WebKit
+  supports it. Restore the window if the destination shows uneven video.
 - Media files (image / video layers) are picked with a normal file dialog and
   held as blobs, so after a restart those layers ask for the file again. Scenes,
   layers, levels and destinations all persist.
