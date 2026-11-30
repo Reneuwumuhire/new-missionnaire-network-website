@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const RECORDING_STATUSES = ['recording', 'uploading', 'ready', 'failed'] as const;
+export const MAX_SUBTITLE_OFFSET_MS = 6 * 60 * 60 * 1000;
 export type RecordingStatus = (typeof RECORDING_STATUSES)[number];
 
 export const RecordingSchema = z.object({

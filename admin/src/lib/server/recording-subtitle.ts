@@ -6,6 +6,7 @@ export type RecordingSubtitle = {
 	key: string;
 	filename: string;
 	scheduledLiveId: string | null;
+	historical?: boolean;
 	syncReady: boolean;
 	offsetIntoRecordingMs: number | null;
 };
@@ -29,10 +30,11 @@ export async function resolveRecordingSubtitle(
 	if (!recording._id) return null;
 	const db = await getDb();
 	const live = await db.collection('scheduled_lives').findOne(
-		{ recording_id: recording._id },
+		{ $or: [{ recording_id: recording._id }, { recording_history: recording._id }] },
 		{
 			projection: {
 				_id: 1,
+				recording_id: 1,
 				subtitle_srt_s3_key: 1,
 				subtitle_filename: 1,
 				subtitle_anchor_epoch_ms: 1,
@@ -43,14 +45,16 @@ export async function resolveRecordingSubtitle(
 	if (!live?.subtitle_srt_s3_key?.startsWith('subtitles/')) return null;
 	const started = new Date(recording.started_at).getTime();
 	const offset =
-		typeof live.subtitle_anchor_epoch_ms === 'number' && Number.isFinite(started)
+		recording.subtitle_offset_into_recording_ms ??
+		(typeof live.subtitle_anchor_epoch_ms === 'number' && Number.isFinite(started)
 			? live.subtitle_anchor_epoch_ms - (live.subtitle_offset_ms ?? 0) - started
-			: null;
+			: null);
 	return {
 		source: 'scheduled',
 		key: live.subtitle_srt_s3_key,
 		filename: live.subtitle_filename || 'transcription.srt',
 		scheduledLiveId: String(live._id),
+		...(live.recording_id !== recording._id ? { historical: true } : {}),
 		syncReady: offset !== null,
 		offsetIntoRecordingMs: offset
 	};

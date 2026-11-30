@@ -278,6 +278,22 @@ describe.skipIf(!uri)('library search Mongo integration', () => {
 			.collection('recordings')
 			.updateOne({ _id: recId }, { $set: { subtitles_hidden: false } });
 	});
+	it('uses the replay offset for inherited subtitle search results', async () => {
+		const recordings = db.collection('recordings');
+		await recordings.updateOne(
+			{ _id: fallbackId },
+			{ $set: { subtitle_offset_into_recording_ms: 0 } }
+		);
+		try {
+			const { results } = await run('q=retransmise&type=recordings');
+			expect(results[0].startSec).toBe(2);
+		} finally {
+			await recordings.updateOne(
+				{ _id: fallbackId },
+				{ $unset: { subtitle_offset_into_recording_ms: '' } }
+			);
+		}
+	});
 	it('validates language-specific attachments after the index lookup', async () => {
 		const col = db.collection('sermons');
 		const { insertedId } = await col.insertOne({

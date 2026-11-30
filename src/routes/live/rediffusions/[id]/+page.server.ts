@@ -68,20 +68,19 @@ export const load: PageServerLoad = async ({ params, url }) => {
 				offsetIntoRecordingMs: recording.subtitle_offset_into_recording_ms
 			};
 		} else {
-			// 2) Fall back to the scheduled-live source: translate the live
-			//    wall-clock anchor into an offset from the recording start.
+			// 2) For inherited subtitles, use the replay's override if set.
 			const scheduled = await getScheduledLiveByRecordingId(recording.id);
-			if (
-				scheduled?.subtitle_srt_s3_key &&
-				typeof scheduled.subtitle_anchor_epoch_ms === 'number' &&
-				recording.started_at
-			) {
-				const startedMs = Date.parse(recording.started_at);
-				if (Number.isFinite(startedMs)) {
+			if (scheduled?.subtitle_srt_s3_key) {
+				const startedMs = recording.started_at ? Date.parse(recording.started_at) : NaN;
+				const offset =
+					recording.subtitle_offset_into_recording_ms ??
+					(typeof scheduled.subtitle_anchor_epoch_ms === 'number' && Number.isFinite(startedMs)
+						? scheduled.subtitle_anchor_epoch_ms - (scheduled.subtitle_offset_ms ?? 0) - startedMs
+						: null);
+				if (offset !== null) {
 					subtitles = {
 						url: `/api/subtitles/file?key=${encodeURIComponent(scheduled.subtitle_srt_s3_key)}`,
-						offsetIntoRecordingMs:
-							scheduled.subtitle_anchor_epoch_ms - (scheduled.subtitle_offset_ms ?? 0) - startedMs
+						offsetIntoRecordingMs: offset
 					};
 				}
 			}
