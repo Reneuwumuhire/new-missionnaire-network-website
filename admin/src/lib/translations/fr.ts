@@ -1282,9 +1282,17 @@ export default {
 		'Ajoutez un fichier SRT dans les paramètres de l’enregistrement pour régler la synchronisation.',
 	'recordings.sync.loadFailed':
 		'Impossible de charger les sous-titres. Fermez cette fenêtre et réessayez.',
+	'recordings.sync.audioUnavailable':
+		'Impossible de charger l’audio de la rediffusion. Vous pouvez saisir le décalage ci-dessous.',
 	'recordings.sync.previewUnavailable': 'L’aperçu des sous-titres est indisponible.',
-	'recordings.sync.waitingForCue':
-		'Déplacez le curseur ou lancez la lecture pour afficher un sous-titre.',
+	'recordings.sync.loadingPreview': 'Chargement de l’aperçu des sous-titres…',
+	'recordings.sync.previewCue': 'Sous-titre au point de lecture',
+	'recordings.sync.firstCue': 'Premier sous-titre',
+	'recordings.sync.markHint':
+		'Écoutez ou avancez jusqu’aux premiers mots sous-titrés, puis marquez leur début.',
+	'recordings.sync.markStart': 'Faire démarrer le premier sous-titre ici',
+	'recordings.sync.startMarked': 'Début marqué à {time}',
+	'recordings.sync.fineTune': 'Ajuster le décalage',
 	'recordings.sync.earlier': '0,5 s plus tôt',
 	'recordings.sync.later': '0,5 s plus tard',
 	'recordings.sync.hint': 'Si les sous-titres s’affichent trop tôt, choisissez « plus tard ».',

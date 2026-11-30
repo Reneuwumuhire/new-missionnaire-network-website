@@ -1265,8 +1265,17 @@ const en: Record<keyof typeof fr, string> = {
 	'recordings.sync.audio': 'Replay audio',
 	'recordings.sync.noFile': 'Add an SRT file in Edit recording before adjusting the timing.',
 	'recordings.sync.loadFailed': 'Could not load subtitles. Close this window and try again.',
+	'recordings.sync.audioUnavailable':
+		'Could not load the replay audio. You can still enter the timing below.',
 	'recordings.sync.previewUnavailable': 'Subtitle preview is unavailable.',
-	'recordings.sync.waitingForCue': 'Seek or play the audio to preview a subtitle.',
+	'recordings.sync.loadingPreview': 'Loading subtitle preview…',
+	'recordings.sync.previewCue': 'Subtitle at the playhead',
+	'recordings.sync.firstCue': 'First subtitle',
+	'recordings.sync.markHint':
+		'Play or seek to the first subtitled words, then mark where they begin.',
+	'recordings.sync.markStart': 'Start first subtitle here',
+	'recordings.sync.startMarked': 'Start marked at {time}',
+	'recordings.sync.fineTune': 'Fine-tune timing',
 	'recordings.sync.earlier': '0.5 s earlier',
 	'recordings.sync.later': '0.5 s later',
 	'recordings.sync.hint': 'If the subtitles appear too early, move them later.',
