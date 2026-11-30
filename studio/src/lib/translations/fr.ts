@@ -172,7 +172,15 @@ const fr: Record<keyof typeof en, string> = {
 	'transitions.fadeFromBlack': 'Sortir du noir',
 	'transitions.fadeToBlack': 'Fondu au noir',
 	'transitions.quick': 'Transitions rapides',
+	'transitions.slide': 'Glissement',
+	'transitions.addQuick': 'Ajouter une transition rapide',
+	'transitions.editQuickNamed': 'Modifier la transition rapide {name}',
+	'transitions.type': 'Type de transition',
 	'transitions.duration': 'Durée',
+	'transitions.defaultDuration': 'Durée de transition par défaut',
+	'transitions.tBar': 'Transition manuelle (barre en T)',
+	'transitions.tBarHint':
+		'Faites glisser pour fondre l’aperçu dans le programme. Relâchez près d’une extrémité pour terminer ou annuler.',
 
 	// ── Controls ────────────────────────────────────────────────
 	'controls.startStreaming': 'Démarrer le signal test',
@@ -464,8 +472,10 @@ const fr: Record<keyof typeof en, string> = {
 	'settings.encoder': 'Encodeur',
 	'settings.hardware': 'Matériel',
 	'settings.software': 'Logiciel (x264)',
-	'settings.encoderHint': 'L’encodage matériel réduit la charge du processeur. Studio utilise x264 si le matériel est indisponible.',
-	'settings.hardwareUnavailable': 'Aucun encodeur matériel H.264 compatible n’est disponible. Studio utilisera x264.',
+	'settings.encoderHint':
+		'L’encodage matériel réduit la charge du processeur. Studio utilise x264 si le matériel est indisponible.',
+	'settings.hardwareUnavailable':
+		'Aucun encodeur matériel H.264 compatible n’est disponible. Studio utilisera x264.',
 	'settings.resetLayout': 'Réinitialiser les panneaux',
 	'settings.layoutHint':
 		'Faites glisser les séparateurs entre les panneaux pour les redimensionner.',

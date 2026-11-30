@@ -222,6 +222,15 @@ export function requiresYouTubeGoLive(destinations: Destination[], isTest = fals
 	);
 }
 
+export const QUICK_TRANSITION_TYPES = ['fadeToBlack', 'fade', 'cut', 'slide'] as const;
+export type TransitionType = (typeof QUICK_TRANSITION_TYPES)[number];
+
+interface QuickTransition {
+	id: string;
+	type: TransitionType;
+	durationMs: number | null;
+}
+
 export interface Settings {
 	mainSiteUrl: string;
 	adminSiteUrl: string;
@@ -235,6 +244,7 @@ export interface Settings {
 	 *  to throw away whatever duration the operator had chosen. */
 	transitionType: 'fade' | 'cut' | 'fadeToBlack';
 	transitionMs: number;
+	quickTransitionShortcuts: QuickTransition[];
 	/** Show colour bars when a scene's video sources produce nothing. */
 	barsWhenNoSource: boolean;
 	/** OBS's Studio Mode: edit a scene on the left while a different one stays
@@ -264,6 +274,11 @@ export const DEFAULT_SETTINGS: Settings = {
 	encoder: 'hardware',
 	transitionType: 'fade',
 	transitionMs: 350,
+	quickTransitionShortcuts: [
+		{ id: 'default-cut', type: 'cut', durationMs: 0 },
+		{ id: 'default-fade', type: 'fade', durationMs: null },
+		{ id: 'default-black', type: 'fadeToBlack', durationMs: null }
+	],
 	barsWhenNoSource: true,
 	studioMode: false,
 	monitorAudio: false,
@@ -408,6 +423,9 @@ function load(): Persisted {
 		],
 		settings: {
 			...DEFAULT_SETTINGS,
+			quickTransitionShortcuts: DEFAULT_SETTINGS.quickTransitionShortcuts.map((quick) => ({
+				...quick
+			})),
 			layout: { ...DEFAULT_LAYOUT, weights: { ...DEFAULT_LAYOUT.weights } }
 		},
 		service: { ...DEFAULT_SERVICE }
@@ -424,14 +442,32 @@ function load(): Persisted {
 			recorderToken?: string;
 			adminUrl?: string;
 			adminToken?: string;
+			quickTransitions?: QuickTransition[];
 		};
 		const {
 			recorderUrl: _recorderUrl,
 			recorderToken: _recorderToken,
 			adminUrl: _adminUrl,
 			adminToken: _adminToken,
+			quickTransitions,
 			...savedSettings
 		} = saved;
+		// Earlier builds stored only custom shortcuts alongside the built-in rows.
+		const quickTransitionShortcuts = uniqueById(
+			Array.isArray(savedSettings.quickTransitionShortcuts)
+				? savedSettings.quickTransitionShortcuts
+				: [
+						...fallback.settings.quickTransitionShortcuts,
+						...(Array.isArray(quickTransitions) ? quickTransitions : [])
+					]
+		).filter(
+			({ type, durationMs }) =>
+				QUICK_TRANSITION_TYPES.includes(type) &&
+				(type === 'cut'
+					? durationMs === 0
+					: durationMs === null ||
+						(Number.isInteger(durationMs) && durationMs >= 50 && durationMs <= 10000))
+		);
 		if (
 			_recorderUrl !== undefined ||
 			_recorderToken !== undefined ||
@@ -439,7 +475,10 @@ function load(): Persisted {
 			_adminToken !== undefined
 		) {
 			try {
-				localStorage.setItem(STORE_KEY, JSON.stringify({ ...parsed, settings: savedSettings }));
+				localStorage.setItem(
+					STORE_KEY,
+					JSON.stringify({ ...parsed, settings: { ...savedSettings, quickTransitionShortcuts } })
+				);
 			} catch {
 				// The sanitized in-memory state is still safe and usable on a full disk.
 			}
@@ -472,6 +511,7 @@ function load(): Persisted {
 			settings: {
 				...DEFAULT_SETTINGS,
 				...savedSettings,
+				quickTransitionShortcuts,
 				mainSiteUrl: (saved.mainSiteUrl ?? DEFAULT_SETTINGS.mainSiteUrl).replace(
 					/^https:\/\/missionnaire\.net\/?$/,
 					'https://www.missionnaire.net'
@@ -511,6 +551,7 @@ export const studio = $state({
 	 *  is on; this is the one the program canvas paints and the encoder sees. */
 	programSceneId: initial.programSceneId,
 	programBlack: false,
+	tBarPosition: 0,
 	/** Frozen layer settings and media generations for Program while Studio
 	 *  Mode edits or reconnects the source. */
 	programSceneSnapshot: snapshotScene(

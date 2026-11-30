@@ -94,9 +94,12 @@ back. Docks are laid out by proportion, so the row still fills the window
 whatever size you drag it to.
 
 **Scene Transitions** sets the transition type and duration. Studio remembers
-the duration while Cut is selected. In Studio Mode, choose a quick transition
-between Preview and Program and adjust its duration just below. In single-view
-mode, set the default transition type and duration in the bottom dock.
+the duration while Cut is selected. In Studio Mode, set custom durations in
+the Quick Transitions menu and the default duration in **Settings → General**.
+Drag the T-bar to blend Preview into Program by hand. Release near the right
+end to finish, near the left end to cancel, or between the ends to hold the
+blend. In single-view mode, set the default transition type and duration in
+the bottom dock.
 Quick transitions leave the default selected. Press **Fade to Black** to
 hold Program black while Preview stays visible. Press **Fade Back In** when
 you are ready to restore the picture, or choose **Cut** or **Fade** to bring

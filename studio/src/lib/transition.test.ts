@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+	cancelTBar,
+	moveTBar,
 	programBlackOpacity,
+	releaseTBar,
 	renderFrame,
 	selectScene,
 	setStudioMode,
@@ -28,7 +31,12 @@ it('renders only once per output frame when the display tick arrives early', () 
 	const fillRect = vi.fn();
 	const ctx = { canvas: { width: 2, height: 2 }, save: vi.fn(), restore: vi.fn(), fillRect };
 	const canvas = { getContext: () => ctx } as unknown as HTMLCanvasElement;
-	const stop = startRenderLoop(canvas, () => 'missing-scene', false, () => 30);
+	const stop = startRenderLoop(
+		canvas,
+		() => 'missing-scene',
+		false,
+		() => 30
+	);
 	try {
 		for (const now of [32.5, 49.17, 65.83, 82.5, 99.17]) next(now);
 		expect(fillRect).toHaveBeenCalledTimes(3);
@@ -39,11 +47,11 @@ it('renders only once per output frame when the display tick arrives early', () 
 });
 
 describe('transitionPlan', () => {
-	it('fades between two different scenes', () => {
-		expect(transitionPlan('a', 'b', 'fade', 350)).toEqual({
+	it.each(['fade', 'slide'] as const)('plans a %s between two scenes', (type) => {
+		expect(transitionPlan('a', 'b', type, 350)).toEqual({
 			fromSceneId: 'a',
 			durationMs: 350,
-			type: 'fade'
+			type
 		});
 	});
 
@@ -149,6 +157,103 @@ describe('putting a scene on air', () => {
 		const plan = takeToProgram(second.id);
 		expect(plan).toEqual({ fromSceneId: first.id, durationMs: 350, type: 'fade' });
 		expect(studio.programSceneId).toBe(second.id);
+	});
+
+	it('holds or cancels a manual take and commits the frozen preview near the end', () => {
+		const [first, second] = studio.scenes;
+		const originalName = second.name;
+		try {
+			setStudioMode(true);
+			selectScene(second.id);
+			moveTBar(50);
+			releaseTBar();
+			expect(studio.tBarPosition).toBe(50);
+			expect(studio.programSceneId).toBe(first.id);
+
+			moveTBar(8);
+			releaseTBar();
+			expect(studio.tBarPosition).toBe(0);
+			expect(studio.programSceneId).toBe(first.id);
+
+			moveTBar(50);
+			second.name = 'Edited during take';
+			moveTBar(94);
+			releaseTBar();
+			expect(studio.tBarPosition).toBe(0);
+			expect(studio.programSceneId).toBe(second.id);
+			expect(programScene().name).toBe(originalName);
+		} finally {
+			second.name = originalName;
+			cancelTBar();
+			setStudioMode(false);
+		}
+	});
+
+	it('cancels a manual take when cutting or selecting a different preview', () => {
+		const [first, second, third] = studio.scenes;
+		try {
+			setStudioMode(true);
+			selectScene(second.id);
+			moveTBar(60);
+			selectScene(third.id);
+			expect(studio.tBarPosition).toBe(0);
+			expect(studio.programSceneId).toBe(first.id);
+
+			moveTBar(60);
+			takeToProgram(third.id, 0);
+			expect(studio.tBarPosition).toBe(0);
+			expect(studio.programSceneId).toBe(third.id);
+		} finally {
+			cancelTBar();
+			setStudioMode(false);
+		}
+	});
+
+	it('slides the two Program scenes in opposite positions without changing the default', () => {
+		let now = 100;
+		const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+		const incoming = { canvas: { width: 320, height: 180 }, clearRect: vi.fn(), fillRect: vi.fn() };
+		const scratchCanvas = { getContext: () => incoming, width: 320, height: 180 };
+		vi.stubGlobal('document', { createElement: () => scratchCanvas });
+		const ctx = {
+			canvas: { width: 320, height: 180 },
+			save: vi.fn(),
+			restore: vi.fn(),
+			fillRect: vi.fn(),
+			translate: vi.fn(),
+			drawImage: vi.fn()
+		};
+		const previous = studio.scenes;
+		try {
+			const [first, second] = previous;
+			studio.scenes = [
+				{ ...first, layers: [makeLayer('color', 'Outgoing')] },
+				{ ...second, layers: [makeLayer('color', 'Incoming')] }
+			];
+			setStudioMode(true);
+			selectScene(second.id);
+			expect(takeToProgram(second.id, 600, undefined, 'slide')).toMatchObject({
+				type: 'slide',
+				durationMs: 600
+			});
+			now += 300;
+			renderFrame(ctx as unknown as CanvasRenderingContext2D, second.id, true);
+			expect(ctx.translate).toHaveBeenCalledWith(-160, 0);
+			expect(ctx.drawImage).toHaveBeenCalledExactlyOnceWith(incoming.canvas, 160, 0);
+			expect(incoming.fillRect).toHaveBeenCalledWith(0, 0, 320, 180);
+
+			now += 300;
+			renderFrame(ctx as unknown as CanvasRenderingContext2D, second.id, true);
+			expect(ctx.drawImage).toHaveBeenCalledTimes(1);
+			expect(studio.programSceneId).toBe(second.id);
+			expect(studio.settings.transitionType).toBe('fade');
+			expect(studio.settings.transitionMs).toBe(350);
+		} finally {
+			studio.scenes = previous;
+			setStudioMode(false);
+			vi.unstubAllGlobals();
+			clock.mockRestore();
+		}
 	});
 
 	it('keeps the preview scene recording available after changing scenes and returning', () => {

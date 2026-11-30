@@ -161,8 +161,16 @@ const en = {
 	'transitions.cut': 'Cut',
 	'transitions.fadeFromBlack': 'Fade Back In',
 	'transitions.fadeToBlack': 'Fade to Black',
-	'transitions.quick': 'Quick transitions',
+	'transitions.quick': 'Quick Transitions',
+	'transitions.slide': 'Slide',
+	'transitions.addQuick': 'Add quick transition',
+	'transitions.editQuickNamed': 'Edit quick transition {name}',
+	'transitions.type': 'Transition type',
 	'transitions.duration': 'Duration',
+	'transitions.defaultDuration': 'Default transition duration',
+	'transitions.tBar': 'Manual transition (T-bar)',
+	'transitions.tBarHint':
+		'Drag to blend Preview into Program. Release near either end to finish or cancel.',
 
 	// ── Controls ────────────────────────────────────────────────
 	'controls.startStreaming': 'Start Preview Signal',
@@ -450,8 +458,10 @@ const en = {
 	'settings.encoder': 'Encoder',
 	'settings.hardware': 'Hardware',
 	'settings.software': 'Software (x264)',
-	'settings.encoderHint': 'Hardware encoding reduces CPU load. Studio uses x264 if hardware is unavailable.',
-	'settings.hardwareUnavailable': 'No compatible hardware H.264 encoder is available. Studio will use x264.',
+	'settings.encoderHint':
+		'Hardware encoding reduces CPU load. Studio uses x264 if hardware is unavailable.',
+	'settings.hardwareUnavailable':
+		'No compatible hardware H.264 encoder is available. Studio will use x264.',
 	'settings.resetLayout': 'Reset panels',
 	'settings.layoutHint': 'Drag the dividers between panels to resize them.',
 	'settings.system': 'System',
