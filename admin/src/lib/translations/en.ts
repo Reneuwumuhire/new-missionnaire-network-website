@@ -1261,6 +1261,28 @@ const en: Record<keyof typeof fr, string> = {
 	'lang.name.fr': 'French',
 	'lang.name.en': 'English',
 	'recordings.edit.subtitleLabel': 'Subtitles (replay)',
+	'recordings.edit.subtitleResync': 'Re-sync subtitles',
+	'recordings.sync.audio': 'Replay audio',
+	'recordings.sync.noFile': 'Add an SRT file in Edit recording before adjusting the timing.',
+	'recordings.sync.loadFailed': 'Could not load subtitles. Close this window and try again.',
+	'recordings.sync.audioUnavailable':
+		'Could not load the replay audio. You can still enter the timing below.',
+	'recordings.sync.previewUnavailable': 'Subtitle preview is unavailable.',
+	'recordings.sync.loadingPreview': 'Loading subtitle preview…',
+	'recordings.sync.previewCue': 'Subtitle at the playhead',
+	'recordings.sync.firstCue': 'First subtitle',
+	'recordings.sync.markHint':
+		'Play or seek to the first subtitled words, then mark where they begin.',
+	'recordings.sync.markStart': 'Start first subtitle here',
+	'recordings.sync.startMarked': 'Start marked at {time}',
+	'recordings.sync.fineTune': 'Fine-tune timing',
+	'recordings.sync.earlier': '0.5 s earlier',
+	'recordings.sync.later': '0.5 s later',
+	'recordings.sync.hint': 'If the subtitles appear too early, move them later.',
+	'recordings.sync.offsetLimit': 'Enter an offset between −21,600 and 21,600 seconds.',
+	'recordings.sync.save': 'Save timing',
+	'recordings.sync.saved': 'Subtitle timing saved',
+	'recordings.sync.reviewPublished': 'Review published replay',
 	'recordings.edit.subtitleHint':
 		'The replay uses its own .srt when present, otherwise the subtitles attached to its scheduled live.',
 	'recordings.edit.subtitleChecking': 'Checking attached subtitles…',
@@ -1276,7 +1298,7 @@ const en: Record<keyof typeof fr, string> = {
 	'recordings.edit.replaceSubtitle': 'Replace the .srt',
 	'recordings.edit.subtitleOffsetLabel': 'Sync offset (seconds)',
 	'recordings.edit.subtitleOffsetHint':
-		'Where the subtitles start (00:00) sits in the audio. Increase if the text runs ahead, decrease (negative allowed) if it lags.',
+		'Set where subtitle time 00:00 falls in the replay. Increase the offset if the text appears too early, or decrease it if the text appears too late.',
 	'recordings.edit.subtitleHide': 'Hide subtitles from listeners',
 	'recordings.edit.subtitleHideHint':
 		'Hides subtitles on the public page without deleting the file — handy while you fix a mistake.',

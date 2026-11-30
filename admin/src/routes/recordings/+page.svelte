@@ -13,6 +13,7 @@
 	import SkeletonRows from '$lib/components/SkeletonRows.svelte';
 	import ScheduledLivesPanel from '$lib/components/ScheduledLivesPanel.svelte';
 	import SubtitleSyncPanel from '$lib/components/SubtitleSyncPanel.svelte';
+	import ReplaySubtitleSync from '$lib/components/ReplaySubtitleSync.svelte';
 	import BroadcastDefaultsPanel from '$lib/components/BroadcastDefaultsPanel.svelte';
 
 	// AudioTrimEditor pulls in wavesurfer.js + plugins (~120 kB minified). It's
@@ -439,17 +440,21 @@
 	let recSubtitleFile = $state<File | null>(null);
 	let recSubtitleError = $state<string | null>(null);
 	let recSubtitleAction = $state<'keep' | 'replace' | 'remove'>('keep');
-	let recSubtitleOffsetSec = $state<number>(0);
+	let recSubtitleOffsetSec = $state<number | undefined>();
 	let recSubtitlesHidden = $state<boolean>(false);
 	type RecordingSubtitleInfo = {
 		source: 'recording' | 'scheduled';
 		key: string;
 		filename: string;
 		scheduledLiveId: string | null;
+		historical?: boolean;
 		syncReady: boolean;
 		offsetIntoRecordingMs: number | null;
 	};
 	let recSubtitleInfo = $state<RecordingSubtitleInfo | null>(null);
+	const recSubtitleOffsetMs = $derived(
+		recSubtitleOffsetSec === undefined ? null : Math.round(recSubtitleOffsetSec * 1000)
+	);
 	let recSubtitleInfoLoading = $state(false);
 	let recSubtitleInfoError = $state<string | null>(null);
 	let recSubtitleCorrecting = $state(false);
@@ -820,7 +825,10 @@
 		recSubtitleFile = null;
 		recSubtitleError = null;
 		recSubtitleAction = 'keep';
-		recSubtitleOffsetSec = (rec.subtitle_offset_into_recording_ms ?? 0) / 1000;
+		recSubtitleOffsetSec =
+			rec.subtitle_offset_into_recording_ms == null
+				? undefined
+				: rec.subtitle_offset_into_recording_ms / 1000;
 		recSubtitlesHidden = rec.subtitles_hidden ?? false;
 		recSubtitleInfo = null;
 		recSubtitleInfoError = null;
@@ -834,6 +842,8 @@
 		void loadExistingRecordingTranscript(rec._id!);
 		void loadRecordingSubtitleInfo(rec._id!, true);
 	}
+
+	let replaySubtitleRecording = $state<Recording | null>(null);
 
 	function cancelRecordingEdit() {
 		if (recThumbnailPreviewUrl) URL.revokeObjectURL(recThumbnailPreviewUrl);
@@ -860,7 +870,7 @@
 		recSubtitleFile = null;
 		recSubtitleError = null;
 		recSubtitleAction = 'keep';
-		recSubtitleOffsetSec = 0;
+		recSubtitleOffsetSec = undefined;
 		recSubtitlesHidden = false;
 		recSubtitleInfo = null;
 		recSubtitleInfoLoading = false;
@@ -1045,7 +1055,8 @@
 				if (
 					initializeOffset &&
 					body.subtitle?.source === 'scheduled' &&
-					body.subtitle.offsetIntoRecordingMs !== null
+					body.subtitle.offsetIntoRecordingMs !== null &&
+					!recSubtitleFile
 				) {
 					recSubtitleOffsetSec = body.subtitle.offsetIntoRecordingMs / 1000;
 				}
@@ -1176,7 +1187,6 @@
 	 *  toggle) for the recording being edited. Returns false on failure. */
 	async function saveRecSubtitle(rec: Recording): Promise<boolean> {
 		const patch: Record<string, unknown> = {};
-		const offsetMs = Math.round((recSubtitleOffsetSec || 0) * 1000);
 
 		if (recSubtitleAction === 'remove') {
 			patch.subtitle_srt_url = null;
@@ -1188,14 +1198,9 @@
 			patch.subtitle_srt_url = uploaded.url;
 			patch.subtitle_srt_s3_key = uploaded.key;
 			patch.subtitle_filename = uploaded.filename;
-			patch.subtitle_offset_into_recording_ms = offsetMs;
-		} else if (
-			recSubtitleInfo?.source === 'recording' &&
-			(offsetMs !== (rec.subtitle_offset_into_recording_ms ?? 0) ||
-				rec.subtitle_offset_into_recording_ms == null)
-		) {
-			// Keep the file, just resync.
-			patch.subtitle_offset_into_recording_ms = offsetMs;
+			patch.subtitle_offset_into_recording_ms = recSubtitleOffsetMs ?? 0;
+		} else if (recSubtitleOffsetChanged()) {
+			patch.subtitle_offset_into_recording_ms = recSubtitleOffsetMs;
 		}
 
 		if (recSubtitlesHidden !== (rec.subtitles_hidden ?? false)) {
@@ -1221,14 +1226,19 @@
 		}
 	}
 
+	function recSubtitleOffsetChanged(): boolean {
+		return (
+			recSubtitleInfo !== null &&
+			recSubtitleOffsetMs !== null &&
+			recSubtitleOffsetMs !== recSubtitleInfo.offsetIntoRecordingMs
+		);
+	}
+
 	function recSubtitleChanged(rec: Recording): boolean {
-		const offsetMs = Math.round((recSubtitleOffsetSec || 0) * 1000);
 		return (
 			recSubtitleAction !== 'keep' ||
 			recSubtitlesHidden !== (rec.subtitles_hidden ?? false) ||
-			(recSubtitleInfo?.source === 'recording' &&
-				(offsetMs !== (rec.subtitle_offset_into_recording_ms ?? 0) ||
-					rec.subtitle_offset_into_recording_ms == null))
+			recSubtitleOffsetChanged()
 		);
 	}
 
@@ -3086,9 +3096,22 @@
 					</li>
 					<li>{$t('dashboard.replayTranscript')} · {replay.transcript_pdf_id ? 'PDF' : '—'}</li>
 				</ul>
-				<a href="#recording-library" class="mt-3 inline-block text-sm font-semibold text-primary"
-					>{$t('dashboard.reviewReplay')}</a
+				<div
+					class="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm font-semibold text-missionnaire-700"
 				>
+					<a href="#recording-library" class="hover:underline">
+						{$t(replay.published ? 'recordings.sync.reviewPublished' : 'dashboard.reviewReplay')}
+					</a>
+					{#if canManageRecordings && replay.status === 'ready' && replay.published}
+						<button
+							type="button"
+							onclick={() => (replaySubtitleRecording = replay)}
+							class="hover:underline"
+						>
+							{$t('recordings.edit.subtitleResync')}
+						</button>
+					{/if}
+				</div>
 			{/if}
 		{/await}
 		{#if data.replayChoices.length}
@@ -3457,6 +3480,15 @@
 							{$t('recordings.list.trimAudio')}
 						</button>
 					{/if}
+					{#if canManageRecordings && rec.status === 'ready' && rec.published}
+						<button
+							type="button"
+							onclick={() => (replaySubtitleRecording = rec)}
+							class="border border-stone-200 bg-white/60 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-stone-600 transition-colors hover:border-primary hover:text-primary"
+						>
+							{$t('recordings.edit.subtitleResync')}
+						</button>
+					{/if}
 					{#if canDeleteRecordings}
 						<button
 							onclick={() => remove(rec._id!)}
@@ -3780,6 +3812,28 @@
 									>
 										<circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" />
 										<path d="m8 7.5 12 11M8 16.5l12-11" />
+									</svg>
+								</button>
+							{/if}
+							{#if canManageRecordings && rec.status === 'ready' && rec.published}
+								<button
+									type="button"
+									onclick={() => (replaySubtitleRecording = rec)}
+									class={`${desktopActionClass} text-stone-600 hover:bg-stone-200/70 hover:text-stone-900`}
+									aria-label={$t('recordings.edit.subtitleResync')}
+									data-tooltip={$t('recordings.edit.subtitleResync')}
+								>
+									<svg
+										viewBox="0 0 20 20"
+										class="h-[18px] w-[18px]"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.6"
+										stroke-linecap="round"
+										aria-hidden="true"
+									>
+										<rect x="2.5" y="4.5" width="15" height="11" rx="2" />
+										<path d="M5.5 11.5h3m3 0h3" />
 									</svg>
 								</button>
 							{/if}
@@ -4847,7 +4901,7 @@
 										· {$t('recordings.edit.subtitleNeedsSync')}
 									{/if}
 								</p>
-								{#if !recPdfFile && recDraftYoutubeUrl.trim() === (editingRec.source_video_id ? `https://www.youtube.com/watch?v=${editingRec.source_video_id}` : '')}
+								{#if !recSubtitleInfo.historical && !recPdfFile && recDraftYoutubeUrl.trim() === (editingRec.source_video_id ? `https://www.youtube.com/watch?v=${editingRec.source_video_id}` : '')}
 									<button
 										type="button"
 										onclick={() => autoCorrectRecordingSubtitle(editingRec._id!)}
@@ -4856,7 +4910,7 @@
 									>
 										{$t('recordings.scheduled.autoCorrect')}
 									</button>
-								{:else}
+								{:else if !recSubtitleInfo.historical}
 									<p class="text-[10px] text-stone-500">
 										{$t('recordings.edit.subtitleSavePdfFirst')}
 									</p>
@@ -4879,7 +4933,7 @@
 								</div>
 							{/if}
 
-							{#if recSubtitleFile || (recSubtitleInfo?.source === 'recording' && recSubtitleAction !== 'remove')}
+							{#if recSubtitleFile || (recSubtitleInfo && recSubtitleAction !== 'remove')}
 								<label class="mt-1 flex flex-col gap-1">
 									<span class="text-[10px] font-semibold uppercase tracking-wider text-stone-400"
 										>{$t('recordings.edit.subtitleOffsetLabel')}</span
@@ -4955,6 +5009,17 @@
 		recording={trimEditorRecording}
 		onClose={() => closeTrimEditor(false)}
 		onSaved={() => closeTrimEditor(true)}
+	/>
+{/if}
+
+{#if replaySubtitleRecording}
+	<ReplaySubtitleSync
+		recording={replaySubtitleRecording}
+		onClose={() => (replaySubtitleRecording = null)}
+		onSaved={() => {
+			toast.success($t('recordings.sync.saved'));
+			void refreshVisibleRecordings();
+		}}
 	/>
 {/if}
 

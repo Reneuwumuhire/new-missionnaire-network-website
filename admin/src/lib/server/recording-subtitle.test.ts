@@ -19,6 +19,7 @@ describe('recording subtitle source', () => {
 	it('shows the scheduled live SRT when the recording has no separate SRT', async () => {
 		const findOne = vi.fn().mockResolvedValue({
 			_id: 'live-1',
+			recording_id: recording._id,
 			subtitle_srt_s3_key: 'subtitles/sermon.srt',
 			subtitle_filename: 'sermon.srt',
 			subtitle_anchor_epoch_ms: new Date('2026-10-11T08:05:13.568Z').getTime(),
@@ -35,7 +36,7 @@ describe('recording subtitle source', () => {
 			offsetIntoRecordingMs: 70000
 		});
 		expect(findOne).toHaveBeenCalledWith(
-			{ recording_id: 'recording-1' },
+			{ $or: [{ recording_id: 'recording-1' }, { recording_history: 'recording-1' }] },
 			expect.objectContaining({ projection: expect.objectContaining({ subtitle_srt_s3_key: 1 }) })
 		);
 	});
@@ -56,5 +57,22 @@ describe('recording subtitle source', () => {
 			offsetIntoRecordingMs: null
 		});
 		expect(getDb).not.toHaveBeenCalled();
+	});
+
+	it('uses a saved replay offset for inherited subtitles without a live anchor', async () => {
+		const findOne = vi.fn().mockResolvedValue({
+			_id: 'live-1',
+			subtitle_srt_s3_key: 'subtitles/sermon.srt'
+		});
+		vi.mocked(getDb).mockResolvedValue({ collection: () => ({ findOne }) } as never);
+
+		await expect(
+			resolveRecordingSubtitle({ ...recording, subtitle_offset_into_recording_ms: 0 })
+		).resolves.toMatchObject({
+			source: 'scheduled',
+			historical: true,
+			syncReady: true,
+			offsetIntoRecordingMs: 0
+		});
 	});
 });

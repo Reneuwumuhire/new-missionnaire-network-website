@@ -1276,6 +1276,30 @@ export default {
 	'lang.name.fr': 'Français',
 	'lang.name.en': 'Anglais',
 	'recordings.edit.subtitleLabel': 'Sous-titres (rediffusion)',
+	'recordings.edit.subtitleResync': 'Resynchroniser les sous-titres',
+	'recordings.sync.audio': 'Audio de la rediffusion',
+	'recordings.sync.noFile':
+		'Ajoutez un fichier SRT dans les paramètres de l’enregistrement pour régler la synchronisation.',
+	'recordings.sync.loadFailed':
+		'Impossible de charger les sous-titres. Fermez cette fenêtre et réessayez.',
+	'recordings.sync.audioUnavailable':
+		'Impossible de charger l’audio de la rediffusion. Vous pouvez saisir le décalage ci-dessous.',
+	'recordings.sync.previewUnavailable': 'L’aperçu des sous-titres est indisponible.',
+	'recordings.sync.loadingPreview': 'Chargement de l’aperçu des sous-titres…',
+	'recordings.sync.previewCue': 'Sous-titre au point de lecture',
+	'recordings.sync.firstCue': 'Premier sous-titre',
+	'recordings.sync.markHint':
+		'Écoutez ou avancez jusqu’aux premiers mots sous-titrés, puis marquez leur début.',
+	'recordings.sync.markStart': 'Faire démarrer le premier sous-titre ici',
+	'recordings.sync.startMarked': 'Début marqué à {time}',
+	'recordings.sync.fineTune': 'Ajuster le décalage',
+	'recordings.sync.earlier': '0,5 s plus tôt',
+	'recordings.sync.later': '0,5 s plus tard',
+	'recordings.sync.hint': 'Si les sous-titres s’affichent trop tôt, choisissez « plus tard ».',
+	'recordings.sync.offsetLimit': 'Saisissez un décalage entre −21 600 et 21 600 secondes.',
+	'recordings.sync.save': 'Enregistrer le décalage',
+	'recordings.sync.saved': 'Décalage des sous-titres enregistré',
+	'recordings.sync.reviewPublished': 'Vérifier la rediffusion publiée',
 	'recordings.edit.subtitleHint':
 		'La rediffusion utilise son propre .srt, ou à défaut les sous-titres du direct programmé.',
 	'recordings.edit.subtitleChecking': 'Vérification des sous-titres attachés…',
@@ -1292,7 +1316,7 @@ export default {
 	'recordings.edit.replaceSubtitle': 'Remplacer le .srt',
 	'recordings.edit.subtitleOffsetLabel': 'Décalage de synchronisation (secondes)',
 	'recordings.edit.subtitleOffsetHint':
-		"Position du début des sous-titres (00:00) dans l'audio. Augmentez si le texte est en avance, diminuez (valeur négative possible) s'il est en retard.",
+		'Indiquez à quel moment de la rediffusion correspond le 00:00 des sous-titres. Augmentez le décalage si le texte apparaît trop tôt ou diminuez-le s’il apparaît trop tard.',
 	'recordings.edit.subtitleHide': 'Masquer les sous-titres aux auditeurs',
 	'recordings.edit.subtitleHideHint':
 		'Cache les sous-titres sur la page publique sans supprimer le fichier — pratique pour corriger une erreur plus tard.',

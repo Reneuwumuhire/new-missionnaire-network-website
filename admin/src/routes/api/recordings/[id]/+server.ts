@@ -2,6 +2,7 @@ import { verifyAdminSession } from '$lib/server/admin-session';
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { canDeleteRecordings, getPermissions } from '$lib/models/admin-user';
+import { MAX_SUBTITLE_OFFSET_MS } from '$lib/models/recording';
 import {
 	deleteRecording,
 	getRecordingById,
@@ -16,8 +17,6 @@ import {
 	extractYoutubeVideoId,
 	getFirstTranscriptPdfForVideo
 } from '$lib/server/video-sync';
-
-const MAX_SUBTITLE_OFFSET_MS = 6 * 60 * 60 * 1000; // ±6h guard against bad input
 
 const MAX_TITLE_LEN = 200;
 const MAX_DESCRIPTION_LEN = 2000;

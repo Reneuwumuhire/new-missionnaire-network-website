@@ -301,7 +301,7 @@ export function librarySourcePipeline(
 		const subtitleUrl = { $cond: [direct, '$subtitle_srt_url', '$scheduled.subtitle_srt_url'] };
 		const offset = {
 			$cond: [
-				direct,
+				{ $isNumber: '$subtitle_offset_into_recording_ms' },
 				'$subtitle_offset_into_recording_ms',
 				{
 					$subtract: [

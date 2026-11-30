@@ -28,6 +28,7 @@ export const POST: RequestHandler = async ({ params, request, getClientAddress, 
 	const adminUser = await verifyAdminSession(cookies);
 	const { recording, subtitle } = await context(params.id, adminUser);
 	if (!subtitle) throw error(422, 'Aucun fichier .srt attaché à la rediffusion ou au direct');
+	if (subtitle.historical) throw error(409, 'La rediffusion n’est plus celle du direct');
 	const body = (await request.json().catch(() => ({}))) as {
 		apply?: unknown;
 		expectedKey?: unknown;
