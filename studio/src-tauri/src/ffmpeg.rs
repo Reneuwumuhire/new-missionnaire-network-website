@@ -89,6 +89,15 @@ pub struct StreamStats {
 	pub backpressure_events: u64,
 }
 
+impl StreamStats {
+	fn diagnostic_summary(&self) -> String {
+		format!(
+			"frames={}, fps={:.1}, speed={:.2}, dropped_frames={}, capture_backpressure={}, output_ms={}",
+			self.frames, self.fps, self.speed, self.dropped_frames, self.backpressure_events, self.out_time_ms,
+		)
+	}
+}
+
 struct Running {
 	run_id: u64,
 	tx: SyncSender<Vec<u8>>,
@@ -372,6 +381,12 @@ fn build_args_with_path(cfg: &StreamConfig, local_path: Option<&str>, windows_co
 	Ok(a)
 }
 
+fn video_output_modes(args: &[String]) -> impl Iterator<Item = &str> {
+	args.windows(2)
+		.filter(|pair| pair[0] == "-c:v" || (pair[0] == "-c" && pair[1] == "copy"))
+		.map(|pair| pair[1].as_str())
+}
+
 /// Same args, with every stream key replaced by `***` — for logs and for the
 /// "show me the command" panel in the UI.
 pub fn redact(args: &[String]) -> Vec<String> {
@@ -460,17 +475,20 @@ impl Encoder {
 		};
 		let event_group = group.to_owned();
 		let mut args = build_args_with_path(&cfg, local_path.as_deref(), windows_codec)?;
-		#[cfg(windows)]
-		if let Some(codec) = args.windows(2).find(|args| args[0] == "-c:v").map(|args| &args[1]) {
-			let _ = app.state::<Logs>().append("ffmpeg", &format!("{group} encoder {codec} (run={run_id}, requested={})",
-				if cfg.encoder == "hardware" { "hardware" } else { "software" }));
-		};
 		if reserved.is_some() { args.insert(0, "-y".into()); }
+		let mut codecs = video_output_modes(&args);
+		let codec = codecs.next().unwrap_or("none");
+		let recording_codec = codecs.next().unwrap_or("none");
 		let hub = (!cfg.targets.is_empty() || cfg.feed_held).then(|| Arc::new(PacketHub::default()));
 		let mut child = ffmpeg_command(&bin).args(&args).stdin(Stdio::piped())
 			.stdout(if hub.is_some() { Stdio::piped() } else { Stdio::null() })
 			.stderr(Stdio::piped()).spawn()
 			.map_err(|error| format!("Lancement de ffmpeg impossible: {error}"))?;
+		let _ = app.state::<Logs>().append("ffmpeg", &format!(
+			"{group} encoder {codec} (run={run_id}, pid={}, requested={}, capture_container={}, requested_fps={}, requested_stream_video_kbps={}, outputs={}, local_recording={}, separate_recording_encoder={recording_codec})",
+			child.id(), if cfg.encoder == "hardware" { "hardware" } else { "software" },
+			cfg.container, cfg.fps, cfg.video_bitrate_kbps, cfg.targets.len(), local_path.is_some(),
+		));
 		if let Some(files) = reserved.as_mut() { files.paths.clear(); }
 
 		let main = if let Some(hub) = &hub {
@@ -504,6 +522,7 @@ impl Encoder {
 		thread::spawn(move || {
 			let mut tail = VecDeque::new();
 			let mut stats = StreamStats::default();
+			let mut next_sample = Instant::now();
 			for line in BufReader::new(stderr).lines().map_while(Result::ok) {
 				if apply_progress(&mut stats, &line) {
 					if line.starts_with("progress=") {
@@ -513,6 +532,13 @@ impl Encoder {
 							if stats.out_time_ms > 0 {
 								stats.bitrate_kbps = stats.total_bytes as f64 * 8.0 / stats.out_time_ms as f64;
 							}
+						}
+						let now = Instant::now();
+						if now >= next_sample {
+							let _ = app.state::<Logs>().append("ffmpeg", &format!(
+								"{event_group} encoder progress (run={run_id}, {})", stats.diagnostic_summary(),
+							));
+							next_sample = now + Duration::from_secs(30);
 						}
 						let _ = app.emit("stream://stats", serde_json::json!({
 							"group": event_group, "runId": run_id, "stats": stats
@@ -534,12 +560,10 @@ impl Encoder {
 					_ => break -1,
 				}
 			};
-			if code != 0 {
-				let _ = app.state::<Logs>().append("ffmpeg", &format!(
-					"{event_group} encoder exited (run={run_id}, code={code}, frames={}, speed={:.2}, capture_backpressure={})",
-					stats.frames, stats.speed, watched_backpressure.load(Ordering::Relaxed),
-				));
-			}
+			stats.backpressure_events = watched_backpressure.load(Ordering::Relaxed);
+			let _ = app.state::<Logs>().append("ffmpeg", &format!(
+				"{event_group} encoder exited (run={run_id}, code={code}, {})", stats.diagnostic_summary(),
+			));
 			let _ = app.emit("stream://exited", serde_json::json!({
 				"group": event_group, "runId": run_id, "code": code, "log": tail
 			}));
@@ -838,6 +862,12 @@ mod tests {
 		let args = build_args(&c).unwrap();
 		assert!(args.windows(2).any(|pair| pair == ["-c", "copy"]));
 		assert!(!args.iter().any(|arg| arg == "-c:v" || arg == "-c:a"));
+		assert!(video_output_modes(&args).eq(["copy"]));
+
+		c.encoder = "software".into();
+		c.recording_video_bitrate_kbps = c.video_bitrate_kbps + 1000;
+		let args = build_args_with_path(&c, Some("/tmp/recording.mp4"), None).unwrap();
+		assert!(video_output_modes(&args).eq(["copy", "libx264"]));
 	}
 
 	#[test]
@@ -898,6 +928,13 @@ mod tests {
 		let mut stats = StreamStats::default();
 		assert!(apply_progress(&mut stats, "out_time_us=123456"));
 		assert_eq!(stats.out_time_ms, 123);
+		assert!(apply_progress(&mut stats, "frame=25"));
+		assert!(apply_progress(&mut stats, "fps=24.5"));
+		assert!(apply_progress(&mut stats, "speed=0.82x"));
+		assert!(apply_progress(&mut stats, "drop_frames=3"));
+		stats.backpressure_events = 2;
+		assert_eq!(stats.diagnostic_summary(),
+			"frames=25, fps=24.5, speed=0.82, dropped_frames=3, capture_backpressure=2, output_ms=123");
 		assert!(apply_progress(&mut stats, "progress=continue"));
 		assert!(!apply_progress(&mut stats, "[ffmpeg] cannot write recording"));
 	}

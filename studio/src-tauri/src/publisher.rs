@@ -86,6 +86,7 @@ impl PacketHub {
 				}
 			};
 			let mut delay = TICK;
+			let mut reconnecting_since = None::<Instant>;
 			while !stopped() {
 				let overflowed = Arc::new(AtomicBool::new(false));
 				let queued_bytes = Arc::new(AtomicU64::new(0));
@@ -109,6 +110,12 @@ impl PacketHub {
 						worker.stopped.load(Relaxed) || overflowed.load(Relaxed)
 					}, || {
 						was_live = true;
+						if let Some(since) = reconnecting_since.take() {
+							let _ = app.state::<Logs>().append("ffmpeg", &format!(
+								"{group} RTMP output {} resumed (run={run_id}, reconnect_ms={})",
+								index + 1, since.elapsed().as_millis(),
+							));
+						}
 						status("live", "");
 					})
 				});
@@ -130,6 +137,7 @@ impl PacketHub {
 					status("failed", reason);
 					break;
 				}
+				reconnecting_since.get_or_insert_with(Instant::now);
 				status("reconnecting", reason);
 				if was_live { delay = TICK; }
 				let until = Instant::now() + delay;
