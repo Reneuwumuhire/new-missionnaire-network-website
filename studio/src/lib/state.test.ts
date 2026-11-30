@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
 	audioLayers,
 	clearSceneSources,
@@ -151,6 +151,35 @@ describe('what the settings dialog stages', () => {
 		expect(staged.fps).toBe(studio.settings.fps);
 		expect(staged.encoder).toBe(studio.settings.encoder);
 	});
+});
+
+it('preserves old custom shortcuts and respects an intentionally empty shortcut list', async () => {
+	const custom = { id: 'custom-slide', type: 'slide', durationMs: 725 };
+	const saved = {
+		scenes: [{ id: 'a', name: 'A', layers: [] }],
+		settings: { quickTransitions: [custom] }
+	};
+	vi.stubGlobal('localStorage', {
+		getItem: (key: string) => (key === 'missionnaire-studio-v1' ? JSON.stringify(saved) : null)
+	});
+	try {
+		vi.resetModules();
+		const migrated = (await import('./state.svelte')).studio;
+		expect(migrated.settings.quickTransitionShortcuts).toEqual([
+			{ id: 'default-cut', type: 'cut', durationMs: 0 },
+			{ id: 'default-fade', type: 'fade', durationMs: null },
+			{ id: 'default-black', type: 'fadeToBlack', durationMs: null },
+			custom
+		]);
+
+		Object.assign(saved.settings, { quickTransitionShortcuts: [] });
+		vi.resetModules();
+		const reloaded = (await import('./state.svelte')).studio;
+		expect(reloaded.settings.quickTransitionShortcuts).toEqual([]);
+	} finally {
+		vi.unstubAllGlobals();
+		vi.resetModules();
+	}
 });
 
 describe('getting a lost source back', () => {

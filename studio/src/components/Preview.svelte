@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isStreaming, manualRecording } from '../lib/broadcast.svelte';
 	import { startRenderLoop } from '../lib/compositor';
 	import { applyDrag, cursorForHandle, FULL_FRAME, hitHandle, type Handle } from '../lib/geom';
 	import { activeScene, persist, studio } from '../lib/state.svelte';
@@ -39,9 +40,15 @@
 	$effect(() => {
 		if (!canvas) return;
 		oncanvas?.(canvas);
-		return startRenderLoop(canvas, sceneId, program, () =>
-			program ? studio.settings.fps : Math.min(studio.settings.fps, 15)
-		);
+		return startRenderLoop(canvas, sceneId, program, () => {
+			if (
+				document.hidden &&
+				(!program || (!isStreaming() && manualRecording.localStartedAt === null))
+			) {
+				return 1;
+			}
+			return program ? studio.settings.fps : Math.min(studio.settings.fps, 15);
+		});
 	});
 
 	// Size the frame from the measured area rather than from `aspect-ratio` plus

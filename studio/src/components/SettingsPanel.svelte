@@ -101,9 +101,6 @@
 	onMount(async () => {
 		try {
 			ffmpeg = await invoke<FfmpegInfo>('check_ffmpeg');
-			if (!ffmpeg.hardware_h264 && draft.settings.encoder === 'hardware') {
-				draft.settings.encoder = 'software';
-			}
 		} catch (err) {
 			ffmpegError = String(err);
 		}
@@ -168,6 +165,25 @@
 							/></label
 						>
 					</div>
+					<label class="block">
+						<span class="studio-label">{t('transitions.defaultDuration')}</span>
+						<span class="flex items-center gap-2 text-[12px] text-muted">
+							<input
+								type="number"
+								min="50"
+								max="10000"
+								class="studio-input h-8 w-24 text-right tabular-nums"
+								value={draft.settings.transitionMs}
+								onchange={(event) => {
+									const value = event.currentTarget.valueAsNumber;
+									if (Number.isFinite(value))
+										draft.settings.transitionMs = Math.min(10000, Math.max(50, Math.round(value)));
+									event.currentTarget.value = String(draft.settings.transitionMs);
+								}}
+							/>
+							<span>ms</span>
+						</span>
+					</label>
 					<div>
 						<span class="studio-label">{t('settings.language')}</span>
 						<div class="flex gap-1">
@@ -319,7 +335,7 @@
 								class="studio-chip flex-1 {draft.settings.encoder === 'hardware'
 									? 'bg-primary/20 text-accent'
 									: ''}"
-								disabled={ffmpeg ? !ffmpeg.hardware_h264 : false}
+								disabled={!ffmpeg?.hardware_h264}
 								onclick={() => {
 									draft.settings.encoder = 'hardware';
 								}}>{t('settings.hardware')}</button
@@ -333,7 +349,13 @@
 								}}>{t('settings.software')}</button
 							>
 						</div>
-						<p class="mt-1 text-[12px] text-muted">{t('settings.encoderHint')}</p>
+						<p class="mt-1 text-[12px] text-muted">
+							{t(
+								ffmpeg && !ffmpeg.hardware_h264
+									? 'settings.hardwareUnavailable'
+									: 'settings.encoderHint'
+							)}
+						</p>
 					</div>
 				{/if}
 

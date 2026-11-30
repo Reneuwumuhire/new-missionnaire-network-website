@@ -39,9 +39,11 @@ pub struct StreamConfig {
 	pub container: String,
 	pub targets: Vec<Target>,
 	pub fps: u32,
+	#[cfg(windows)]
+	pub video_size: Option<[u32; 2]>,
 	pub video_bitrate_kbps: u32,
 	pub audio_bitrate_kbps: u32,
-	/// "hardware" (VideoToolbox on macOS) or "software" (libx264).
+	/// "hardware" (platform encoder when available) or "software" (libx264).
 	pub encoder: String,
 	pub has_audio: bool,
 	pub record_local: bool,
@@ -85,6 +87,15 @@ pub struct StreamStats {
 	pub total_bytes: u64,
 	/// Times the capture encoder input queue reached its limit.
 	pub backpressure_events: u64,
+}
+
+impl StreamStats {
+	fn diagnostic_summary(&self) -> String {
+		format!(
+			"frames={}, fps={:.1}, speed={:.2}, dropped_frames={}, capture_backpressure={}, output_ms={}",
+			self.frames, self.fps, self.speed, self.dropped_frames, self.backpressure_events, self.out_time_ms,
+		)
+	}
 }
 
 struct Running {
@@ -164,6 +175,35 @@ pub fn resolve_ffmpeg() -> Result<PathBuf, String> {
 	Err("FFmpeg introuvable. Réinstallez Studio ou définissez FFMPEG_PATH.".into())
 }
 
+#[cfg(windows)]
+fn probe_windows_h264(bin: &Path, [width, height]: [u32; 2], fps: u32, bitrate: u32) -> Option<&'static str> {
+	if !(2..=4096).contains(&width) || !(2..=2160).contains(&height) || width % 2 != 0 || height % 2 != 0 {
+		return None;
+	}
+	// A listed encoder can still lack a compatible GPU or driver.
+	["h264_nvenc", "h264_qsv", "h264_amf"].into_iter().find(|codec| {
+		let mut child = match ffmpeg_command(bin)
+			.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i"])
+			.arg(format!("color=size={width}x{height}:rate={}", fps.clamp(10, 60)))
+			.args(video_encoder_args(fps, bitrate, codec))
+			.args(["-frames:v", "8", "-abort_on", "empty_output", "-f", "flv", "pipe:1"])
+			.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+		{
+			Ok(child) => child,
+			Err(_) => return false,
+		};
+		let deadline = Instant::now() + Duration::from_secs(2);
+		while let Ok(None) = child.try_wait() {
+			if Instant::now() >= deadline {
+				if child.kill().is_ok() { let _ = child.wait(); }
+				return false;
+			}
+			thread::sleep(Duration::from_millis(25));
+		}
+		child.try_wait().is_ok_and(|status| status.is_some_and(|status| status.success()))
+	})
+}
+
 pub fn probe_ffmpeg() -> Result<FfmpegInfo, String> {
 	let path = resolve_ffmpeg()?;
 	let out = ffmpeg_command(&path)
@@ -189,7 +229,12 @@ pub fn probe_ffmpeg() -> Result<FfmpegInfo, String> {
 	Ok(FfmpegInfo {
 		path: path.to_string_lossy().to_string(),
 		version,
-		hardware_h264: cfg!(target_os = "macos") && encoders.contains("h264_videotoolbox"),
+		hardware_h264: {
+			#[cfg(windows)]
+			{ probe_windows_h264(&path, [1280, 720], 30, 3500).is_some() }
+			#[cfg(not(windows))]
+			{ cfg!(target_os = "macos") && encoders.contains("h264_videotoolbox") }
+		},
 	})
 }
 
@@ -214,49 +259,51 @@ fn validate_url(url: &str) -> Result<(), String> {
 
 #[cfg(test)]
 fn build_args(cfg: &StreamConfig) -> Result<Vec<String>, String> {
-	build_args_with_path(cfg, None)
+	build_args_with_path(cfg, None, None)
 }
 
-fn video_args(cfg: &StreamConfig) -> Vec<String> {
-	let fps = cfg.fps.clamp(10, 60);
-	let vk = cfg.video_bitrate_kbps.clamp(300, 20_000);
-	let ak = cfg.audio_bitrate_kbps.clamp(48, 320);
+fn video_encoder_args(fps: u32, bitrate: u32, codec: &str) -> Vec<String> {
+	let fps = fps.clamp(10, 60);
+	let vk = bitrate.clamp(300, 20_000);
+	let mut a = vec!["-c:v".into(), codec.into()];
+	let options: &[&str] = match codec {
+		"h264_videotoolbox" => &["-realtime", "1", "-allow_sw", "1", "-prio_speed", "1"],
+		"h264_nvenc" => &["-preset", "p4", "-tune", "ll", "-rc", "cbr", "-bf", "0"],
+		"h264_qsv" => &["-async_depth", "1", "-look_ahead", "0", "-bf", "0"],
+		"h264_amf" => &["-usage", "lowlatency", "-rc", "cbr", "-bf", "0"],
+		_ => &[
+			"-preset", "veryfast", "-tune", "zerolatency", "-sc_threshold", "0",
+			"-refs", "1", "-x264-params", "nal-hrd=cbr:force-cfr=1",
+		],
+	};
+	a.extend(options.iter().map(|arg| (*arg).to_owned()));
+	let pixel_format = if codec == "libx264" || codec == "h264_videotoolbox" { "yuv420p" } else { "nv12" };
+	a.extend([
+		"-profile:v".into(), "high".into(), "-pix_fmt".into(), pixel_format.into(),
+		"-colorspace".into(), "bt709".into(), "-color_primaries".into(), "bt709".into(),
+		"-color_trc".into(), "bt709".into(), "-b:v".into(), format!("{vk}k"),
+		"-minrate".into(), format!("{vk}k"), "-maxrate".into(), format!("{vk}k"),
+		"-bufsize".into(), format!("{}k", vk * 2),
+		// A two-second GOP lets the RTMP publisher reconnect on a new keyframe.
+		"-r".into(), fps.to_string(), "-g".into(), (fps * 2).to_string(),
+		"-keyint_min".into(), fps.to_string(),
+	]);
+	a
+}
 
-	let mut a = Vec::new();
+fn video_args(cfg: &StreamConfig, windows_codec: Option<&str>) -> Vec<String> {
+	let ak = cfg.audio_bitrate_kbps.clamp(48, 320);
+	let codec = if cfg.encoder == "software" {
+		"libx264"
+	} else {
+		windows_codec.unwrap_or(if cfg!(target_os = "macos") { "h264_videotoolbox" } else { "libx264" })
+	};
+
+	let mut a = ["-map", "0:v:0", "-map", "0:a:0?"].map(String::from).to_vec();
+	a.extend(video_encoder_args(cfg.fps, cfg.video_bitrate_kbps, codec));
 	macro_rules! push {
 		($($v:expr),+ $(,)?) => { $( a.push($v.to_string()); )+ };
 	}
-	// `0:a:0?` — optional: a scene with no audio source must still stream.
-	push!("-map", "0:v:0", "-map", "0:a:0?");
-
-	// VideoToolbox options do not exist in Windows FFmpeg. Use libx264 there,
-	// including for settings saved as "hardware" by an older Studio release.
-	if cfg.encoder == "software" || !cfg!(target_os = "macos") {
-		// Live: no B-frames, no lookahead. Latency over compression ratio.
-		push!("-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency");
-		push!("-profile:v", "high", "-sc_threshold", "0", "-refs", "1");
-		push!("-x264-params", "nal-hrd=cbr:force-cfr=1");
-	} else {
-		// `-allow_sw 1` falls back inside VideoToolbox rather than dying if the
-		// GPU session cannot be created (happens under screen sharing).
-		push!("-c:v", "h264_videotoolbox", "-realtime", "1", "-allow_sw", "1");
-		push!("-prio_speed", "1");
-		push!("-profile:v", "high");
-	}
-	push!("-pix_fmt", "yuv420p");
-	push!(
-		"-colorspace",
-		"bt709",
-		"-color_primaries",
-		"bt709",
-		"-color_trc",
-		"bt709"
-	);
-	push!("-b:v", format!("{vk}k"), "-minrate", format!("{vk}k"));
-	push!("-maxrate", format!("{vk}k"), "-bufsize", format!("{}k", vk * 2));
-	// 2-second keyframe interval: what YouTube asks for, and what keeps the
-	// HLS packager on the Fly box cutting clean segments.
-	push!("-r", fps, "-g", fps * 2, "-keyint_min", fps);
 
 	if cfg.has_audio {
 		// Correct small WebAudio/MediaRecorder clock drift without changing pitch.
@@ -266,7 +313,7 @@ fn video_args(cfg: &StreamConfig) -> Vec<String> {
 	a
 }
 
-fn build_args_with_path(cfg: &StreamConfig, local_path: Option<&str>) -> Result<Vec<String>, String> {
+fn build_args_with_path(cfg: &StreamConfig, local_path: Option<&str>, windows_codec: Option<&str>) -> Result<Vec<String>, String> {
 	if cfg.targets.is_empty() && local_path.is_none() {
 		return Err("Aucune destination activée".into());
 	}
@@ -297,7 +344,7 @@ fn build_args_with_path(cfg: &StreamConfig, local_path: Option<&str>) -> Result<
 		if container == "mp4" {
 			push!("-map", "0:v:0", "-map", "0:a:0?", "-c", "copy");
 		} else {
-			a.extend(video_args(cfg));
+			a.extend(video_args(cfg, windows_codec));
 		}
 		if let Some(path) = local_video.filter(|_| share) {
 			// tee's single-quoted token preserves spaces, backslashes and pipes in a directory name.
@@ -319,7 +366,8 @@ fn build_args_with_path(cfg: &StreamConfig, local_path: Option<&str>) -> Result<
 			let mut local = cfg.clone();
 			local.video_bitrate_kbps = cfg.recording_video_bitrate_kbps;
 			local.audio_bitrate_kbps = cfg.recording_audio_bitrate_kbps;
-			a.extend(video_args(&local));
+			// A separate recording would need a second concurrent hardware session.
+			a.extend(video_args(&local, windows_codec.filter(|_| !publish)));
 			push!("-movflags", "+frag_keyframe+empty_moov", "-f", "mp4", path);
 		}
 		if cfg.recording_format != "video" {
@@ -331,6 +379,12 @@ fn build_args_with_path(cfg: &StreamConfig, local_path: Option<&str>) -> Result<
 		}
 	}
 	Ok(a)
+}
+
+fn video_output_modes(args: &[String]) -> impl Iterator<Item = &str> {
+	args.windows(2)
+		.filter(|pair| pair[0] == "-c:v" || (pair[0] == "-c" && pair[1] == "copy"))
+		.map(|pair| pair[1].as_str())
 }
 
 /// Same args, with every stream key replaced by `***` — for logs and for the
@@ -362,8 +416,21 @@ impl Encoder {
 	pub fn start(
 		&self, app: &AppHandle, cfg: StreamConfig, group: &str,
 	) -> Result<(Vec<String>, Option<String>, u64), String> {
-		let mut running = self.running.lock().map_err(|error| error.to_string())?;
 		let bin = resolve_ffmpeg()?;
+		let windows_codec = None;
+		#[cfg(windows)]
+		let windows_codec = if group != "held" && cfg.encoder == "hardware" &&
+			((cfg.container == "webm" && (!cfg.targets.is_empty() || cfg.feed_held)) ||
+				(cfg.record_local && cfg.recording_format != "audio"))
+		{
+			let bitrate = if cfg.targets.is_empty() && !cfg.feed_held {
+				cfg.recording_video_bitrate_kbps
+			} else {
+				cfg.video_bitrate_kbps
+			};
+			probe_windows_h264(&bin, cfg.video_size.unwrap_or([1280, 720]), cfg.fps, bitrate)
+		} else { windows_codec };
+		let mut running = self.running.lock().map_err(|error| error.to_string())?;
 		let run_id = self.next_run_id.fetch_add(1, Ordering::Relaxed) + 1;
 		for target in &cfg.targets {
 			validate_url(&target.url).map_err(|err| format!("{} — {err}", target.name))?;
@@ -407,13 +474,21 @@ impl Encoder {
 			None
 		};
 		let event_group = group.to_owned();
-		let mut args = build_args_with_path(&cfg, local_path.as_deref())?;
+		let mut args = build_args_with_path(&cfg, local_path.as_deref(), windows_codec)?;
 		if reserved.is_some() { args.insert(0, "-y".into()); }
+		let mut codecs = video_output_modes(&args);
+		let codec = codecs.next().unwrap_or("none");
+		let recording_codec = codecs.next().unwrap_or("none");
 		let hub = (!cfg.targets.is_empty() || cfg.feed_held).then(|| Arc::new(PacketHub::default()));
 		let mut child = ffmpeg_command(&bin).args(&args).stdin(Stdio::piped())
 			.stdout(if hub.is_some() { Stdio::piped() } else { Stdio::null() })
 			.stderr(Stdio::piped()).spawn()
 			.map_err(|error| format!("Lancement de ffmpeg impossible: {error}"))?;
+		let _ = app.state::<Logs>().append("ffmpeg", &format!(
+			"{group} encoder {codec} (run={run_id}, pid={}, requested={}, capture_container={}, requested_fps={}, requested_stream_video_kbps={}, outputs={}, local_recording={}, separate_recording_encoder={recording_codec})",
+			child.id(), if cfg.encoder == "hardware" { "hardware" } else { "software" },
+			cfg.container, cfg.fps, cfg.video_bitrate_kbps, cfg.targets.len(), local_path.is_some(),
+		));
 		if let Some(files) = reserved.as_mut() { files.paths.clear(); }
 
 		let main = if let Some(hub) = &hub {
@@ -447,6 +522,7 @@ impl Encoder {
 		thread::spawn(move || {
 			let mut tail = VecDeque::new();
 			let mut stats = StreamStats::default();
+			let mut next_sample = Instant::now();
 			for line in BufReader::new(stderr).lines().map_while(Result::ok) {
 				if apply_progress(&mut stats, &line) {
 					if line.starts_with("progress=") {
@@ -456,6 +532,13 @@ impl Encoder {
 							if stats.out_time_ms > 0 {
 								stats.bitrate_kbps = stats.total_bytes as f64 * 8.0 / stats.out_time_ms as f64;
 							}
+						}
+						let now = Instant::now();
+						if now >= next_sample {
+							let _ = app.state::<Logs>().append("ffmpeg", &format!(
+								"{event_group} encoder progress (run={run_id}, {})", stats.diagnostic_summary(),
+							));
+							next_sample = now + Duration::from_secs(30);
 						}
 						let _ = app.emit("stream://stats", serde_json::json!({
 							"group": event_group, "runId": run_id, "stats": stats
@@ -477,6 +560,10 @@ impl Encoder {
 					_ => break -1,
 				}
 			};
+			stats.backpressure_events = watched_backpressure.load(Ordering::Relaxed);
+			let _ = app.state::<Logs>().append("ffmpeg", &format!(
+				"{event_group} encoder exited (run={run_id}, code={code}, {})", stats.diagnostic_summary(),
+			));
 			let _ = app.emit("stream://exited", serde_json::json!({
 				"group": event_group, "runId": run_id, "code": code, "log": tail
 			}));
@@ -632,6 +719,8 @@ mod tests {
 				.map(|u| Target { name: "t".into(), url: (*u).into() })
 				.collect(),
 			fps: 30,
+			#[cfg(windows)]
+			video_size: None,
 			video_bitrate_kbps: 4500,
 			audio_bitrate_kbps: 160,
 			encoder: "hardware".into(),
@@ -671,7 +760,7 @@ mod tests {
 				c.recording_format = format.into();
 				c.recording_video_bitrate_kbps = 6000;
 				c.recording_audio_bitrate_kbps = 192;
-				let args = build_args_with_path(&c, Some("/tmp/recording.mp4")).unwrap();
+				let args = build_args_with_path(&c, Some("/tmp/recording.mp4"), None).unwrap();
 				assert_eq!(args.contains(&"libmp3lame".into()), format != "video");
 				assert_eq!(args.contains(&"/tmp/recording.mp4".into()), format != "audio");
 				assert_eq!(args.contains(&"/tmp/recording.mp3".into()), format != "video");
@@ -683,9 +772,9 @@ mod tests {
 		let mut c = cfg(&[]);
 		c.recording_format = "audio".into();
 		c.has_audio = false;
-		assert!(build_args_with_path(&c, Some("/tmp/recording.mp3")).is_err());
+		assert!(build_args_with_path(&c, Some("/tmp/recording.mp3"), None).is_err());
 		c.recording_format = "unknown".into();
-		assert!(build_args_with_path(&c, Some("/tmp/recording.mp3")).is_err());
+		assert!(build_args_with_path(&c, Some("/tmp/recording.mp3"), None).is_err());
 	}
 
 	/// Run explicitly on machines with ffmpeg and ffprobe installed.
@@ -724,7 +813,7 @@ mod tests {
 					reservation = Some(files);
 					path
 				};
-				let mut args = build_args_with_path(&c, path.to_str()).unwrap();
+				let mut args = build_args_with_path(&c, path.to_str(), None).unwrap();
 				if reservation.is_some() { args.insert(0, "-y".into()); }
 				let out = Command::new(&ffmpeg).args(args)
 					.stdin(fs::File::open(&source).unwrap()).output().unwrap();
@@ -773,13 +862,19 @@ mod tests {
 		let args = build_args(&c).unwrap();
 		assert!(args.windows(2).any(|pair| pair == ["-c", "copy"]));
 		assert!(!args.iter().any(|arg| arg == "-c:v" || arg == "-c:a"));
+		assert!(video_output_modes(&args).eq(["copy"]));
+
+		c.encoder = "software".into();
+		c.recording_video_bitrate_kbps = c.video_bitrate_kbps + 1000;
+		let args = build_args_with_path(&c, Some("/tmp/recording.mp4"), None).unwrap();
+		assert!(video_output_modes(&args).eq(["copy", "libx264"]));
 	}
 
 	#[test]
 	fn equal_profiles_share_one_encode_across_network_and_recording() {
 		let mut c = cfg(&["rtmp://localhost/live/one", "rtmps://example.com/live/two"]);
 		c.video_bitrate_kbps = c.recording_video_bitrate_kbps;
-		let args = build_args_with_path(&c, Some("/tmp/recording.mp4")).unwrap();
+		let args = build_args_with_path(&c, Some("/tmp/recording.mp4"), None).unwrap();
 		assert_eq!(args.iter().filter(|arg| arg.as_str() == "-c:v").count(), 1);
 		assert_eq!(args.iter().filter(|arg| arg.as_str() == "-c:a").count(), 1);
 		assert!(args.last().unwrap().contains("pipe:1|[f=mp4:"));
@@ -790,10 +885,10 @@ mod tests {
 	fn recording_can_feed_a_held_output_without_an_immediate_destination() {
 		let mut c = cfg(&[]);
 		c.feed_held = true;
-		let args = build_args_with_path(&c, Some("/tmp/recording.mp4")).unwrap();
+		let args = build_args_with_path(&c, Some("/tmp/recording.mp4"), None).unwrap();
 		assert!(args.contains(&"pipe:1".to_string()));
 		c.feed_held = false;
-		let args = build_args_with_path(&c, Some("/tmp/recording.mp4")).unwrap();
+		let args = build_args_with_path(&c, Some("/tmp/recording.mp4"), None).unwrap();
 		assert!(!args.contains(&"pipe:1".to_string()));
 	}
 
@@ -833,6 +928,13 @@ mod tests {
 		let mut stats = StreamStats::default();
 		assert!(apply_progress(&mut stats, "out_time_us=123456"));
 		assert_eq!(stats.out_time_ms, 123);
+		assert!(apply_progress(&mut stats, "frame=25"));
+		assert!(apply_progress(&mut stats, "fps=24.5"));
+		assert!(apply_progress(&mut stats, "speed=0.82x"));
+		assert!(apply_progress(&mut stats, "drop_frames=3"));
+		stats.backpressure_events = 2;
+		assert_eq!(stats.diagnostic_summary(),
+			"frames=25, fps=24.5, speed=0.82, dropped_frames=3, capture_backpressure=2, output_ms=123");
 		assert!(apply_progress(&mut stats, "progress=continue"));
 		assert!(!apply_progress(&mut stats, "[ffmpeg] cannot write recording"));
 	}
@@ -876,6 +978,34 @@ mod tests {
 			assert!(!args.contains(&"-realtime".to_string()));
 			assert!(!args.contains(&"h264_videotoolbox".to_string()));
 		}
+	}
+
+	#[test]
+	fn windows_gpu_options_are_used_only_for_hardware_selection() {
+		let mut c = cfg(&["rtmp://h/live/k"]);
+		for codec in ["h264_nvenc", "h264_qsv", "h264_amf"] {
+			let args = build_args_with_path(&c, None, Some(codec)).unwrap();
+			assert!(args.windows(2).any(|pair| pair == ["-c:v", codec]));
+			assert!(args.windows(2).any(|pair| pair == ["-pix_fmt", "nv12"]));
+			assert!(args.windows(2).any(|pair| pair == ["-g", "60"]));
+			assert!(!args.iter().any(|arg| arg == "-x264-params" || arg == "-allow_sw"));
+		}
+		c.encoder = "software".into();
+		let args = build_args_with_path(&c, None, Some("h264_nvenc")).unwrap();
+		assert!(args.windows(2).any(|pair| pair == ["-c:v", "libx264"]));
+	}
+
+	#[cfg(windows)]
+	#[test]
+	#[ignore = "requires bundled Windows FFmpeg"]
+	fn bundled_windows_encoder_probe() {
+		let bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries/ffmpeg-x86_64.exe");
+		assert!(bin.is_file());
+		let hw = probe_windows_h264(&bin, [1280, 720], 30, 3500);
+		println!("Bundled Windows FFmpeg encoder: {}", hw.unwrap_or("libx264"));
+		let args = build_args_with_path(&cfg(&["rtmp://h/live/k"]), None, hw).unwrap();
+		assert!(args.windows(2).any(|pair| pair == ["-c:v", hw.unwrap_or("libx264")]));
+		assert_eq!(probe_windows_h264(&bin.with_extension("missing"), [1280, 720], 30, 3500), None);
 	}
 
 	#[test]

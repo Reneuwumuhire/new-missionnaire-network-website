@@ -17,6 +17,7 @@ const TICK: Duration = Duration::from_millis(100);
 const STALL: Duration = Duration::from_secs(6);
 const QUEUE_PACKETS: usize = 240;
 const QUEUE_BYTES: u64 = 8 * 1024 * 1024;
+const QUEUE_FULL: &str = "RTMP output queue is full";
 const FLV_HEADER: [u8; 13] = *b"FLV\x01\x00\x00\x00\x00\x09\x00\x00\x00\x00";
 
 type Packet = Arc<Vec<u8>>;
@@ -85,6 +86,7 @@ impl PacketHub {
 				}
 			};
 			let mut delay = TICK;
+			let mut reconnecting_since = None::<Instant>;
 			while !stopped() {
 				let overflowed = Arc::new(AtomicBool::new(false));
 				let queued_bytes = Arc::new(AtomicU64::new(0));
@@ -104,10 +106,16 @@ impl PacketHub {
 				};
 				let mut was_live = false;
 				let outcome = first.map(|first| {
-					publish(&bin, &args, first, rx, queued_bytes, || {
+					publish(&bin, &args, first, rx, queued_bytes.clone(), || {
 						worker.stopped.load(Relaxed) || overflowed.load(Relaxed)
 					}, || {
 						was_live = true;
+						if let Some(since) = reconnecting_since.take() {
+							let _ = app.state::<Logs>().append("ffmpeg", &format!(
+								"{group} RTMP output {} resumed (run={run_id}, reconnect_ms={})",
+								index + 1, since.elapsed().as_millis(),
+							));
+						}
 						status("live", "");
 					})
 				});
@@ -116,20 +124,21 @@ impl PacketHub {
 					return hub.closed.load(Relaxed) && !overflowed.load(Relaxed) &&
 						outcome.is_some_and(|(_, drained)| drained);
 				}
-				let reason = if overflowed.load(Relaxed) {
-					"RTMP output queue is full".to_owned()
-				} else {
-					outcome.map(|(reason, _)| reason).unwrap_or_default()
-				};
-				let line = format!("{group} RTMP output {}: {reason}", index + 1);
+				let overflowed = overflowed.load(Relaxed);
+				let reason = failure_reason(overflowed, outcome.as_ref().map_or("", |(reason, _)| reason));
+				let line = format!(
+					"{group} RTMP output {}: {reason} (run={run_id}, sent_media={was_live}, queue_overflow={overflowed}, queued_bytes={})",
+					index + 1, queued_bytes.load(Relaxed),
+				);
 				let _ = app.state::<Logs>().append("ffmpeg", &line);
 				let _ = app.emit("stream://log", line);
 				// BadName can mean the previous publisher is still disconnecting.
-				if authentication_rejected(&reason) {
-					status("failed", &reason);
+				if authentication_rejected(reason) {
+					status("failed", reason);
 					break;
 				}
-				status("reconnecting", &reason);
+				reconnecting_since.get_or_insert_with(Instant::now);
+				status("reconnecting", reason);
 				if was_live { delay = TICK; }
 				let until = Instant::now() + delay;
 				while Instant::now() < until && !stopped() { thread::sleep(TICK); }
@@ -318,6 +327,14 @@ fn publish(
 	(reason, drained)
 }
 
+fn failure_reason(overflowed: bool, reason: &str) -> &str {
+	if !overflowed { return reason; }
+	// Keep the terminal status without copying a server-supplied message into the overflow log.
+	if reason.contains("Server returned 401") { return "Server returned 401 Unauthorized"; }
+	if reason.contains("Server returned 403") { return "Server returned 403 Forbidden"; }
+	QUEUE_FULL
+}
+
 fn authentication_rejected(line: &str) -> bool {
 	line.contains("Server returned 401") || line.contains("Server returned 403")
 }
@@ -343,6 +360,16 @@ mod tests {
 		bytes.extend_from_slice(data);
 		bytes.extend_from_slice(&((11 + data.len()) as u32).to_be_bytes());
 		bytes
+	}
+
+	#[test]
+	fn queue_overflow_preserves_authentication_rejection() {
+		for reason in ["Server returned 401 Unauthorized", "Server returned 403 Forbidden"] {
+			assert_eq!(failure_reason(true, &format!("{reason} (server detail)")), reason);
+			assert!(authentication_rejected(failure_reason(true, reason)));
+		}
+		assert_eq!(failure_reason(true, "RTMP connection closed"), QUEUE_FULL);
+		assert_eq!(failure_reason(false, "RTMP connection closed"), "RTMP connection closed");
 	}
 
 	#[test]

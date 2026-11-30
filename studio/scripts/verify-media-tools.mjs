@@ -17,6 +17,7 @@ const encoders = run(ffmpeg, ['-hide_banner', '-encoders']);
 const protocols = run(ffmpeg, ['-hide_banner', '-protocols']).replaceAll('\r\n', '\n');
 const requiredEncoders = ['libx264', 'libmp3lame', ' aac '];
 if (process.platform === 'darwin') requiredEncoders.push('h264_videotoolbox');
+if (process.platform === 'win32') requiredEncoders.push('h264_nvenc', 'h264_qsv', 'h264_amf');
 for (const encoder of requiredEncoders) {
 	if (!encoders.includes(encoder)) throw new Error(`Bundled FFmpeg lacks ${encoder.trim()}`);
 }

@@ -52,9 +52,18 @@ jobs:
       - name: Test Studio native code
         working-directory: studio/src-tauri
         run: cargo test --lib
+      - name: Probe hardware encoding with bundled Windows FFmpeg
+        if: runner.os == 'Windows'
+        working-directory: studio/src-tauri
+        run: cargo test --lib bundled_windows_encoder_probe -- --ignored --nocapture
       - name: Build Studio installer with bundled resources
         working-directory: studio
         run: pnpm tauri build --bundles ${{ matrix.bundle }} --config src-tauri/tauri.verify.conf.json
+      - name: Exercise installed Windows Studio with one stalled RTMP output
+        if: runner.os == 'Windows'
+        working-directory: studio
+        shell: pwsh
+        run: ./scripts/smoke-windows.ps1
       - name: Check tools inside macOS app
         if: runner.os == 'macOS'
         working-directory: studio

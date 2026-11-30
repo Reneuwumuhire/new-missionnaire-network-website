@@ -16,14 +16,13 @@ import {
 	studio,
 	type Layer,
 	type Scene,
-	type TextStyle
+	type TextStyle,
+	type TransitionType
 } from './state.svelte';
 
 // Re-exported so callers driving a take do not need two imports to do it right.
 export { onAirSceneId };
 import { DEFAULT_TEXT_STYLE } from './state.svelte';
-
-export type TransitionType = 'cut' | 'fade' | 'fadeToBlack';
 
 export interface TransitionPlan {
 	fromSceneId: string;
@@ -37,6 +36,7 @@ export interface Transition extends TransitionPlan {
 }
 
 let transition: Transition | null = null;
+let manualScene: Scene | null = null;
 let blackFade = { from: 0, startedAt: 0, duration: 0 };
 
 export function programBlackOpacity(now = performance.now()) {
@@ -53,6 +53,7 @@ function fadeBlackTo(black: boolean, duration: number) {
 }
 
 export function toggleProgramBlack(duration = studio.settings.transitionMs) {
+	cancelTBar();
 	fadeBlackTo(!studio.programBlack, duration);
 }
 let frames = 0;
@@ -75,7 +76,31 @@ export function snapshotForProgram(
 	return snapshot;
 }
 
-/** Whether a scene change should fade, and for how long. Null means cut.
+export function moveTBar(position: number) {
+	if (!studio.settings.studioMode || transition || studio.programBlack || programBlackOpacity() > 0)
+		return;
+	if (position > 0 && !manualScene) manualScene = snapshotForProgram(activeScene());
+	studio.tBarPosition = position;
+}
+
+export function cancelTBar() {
+	if (!manualScene) return;
+	manualScene = null;
+	studio.tBarPosition = 0;
+	releaseUnusedPins(pinnedIds(studio.programSceneSnapshot));
+}
+
+export function releaseTBar(snap = 10) {
+	if (!manualScene) return;
+	if (studio.tBarPosition >= 100 - snap) {
+		studio.programSceneId = manualScene.id;
+		studio.programSceneSnapshot = manualScene;
+		persist();
+	} else if (studio.tBarPosition > snap) return;
+	cancelTBar();
+}
+
+/** Whether a scene change should animate, and for how long. Null means cut.
  *  Pure, so the decision can be tested without a canvas. */
 export function transitionPlan(
 	from: string,
@@ -83,8 +108,8 @@ export function transitionPlan(
 	type: TransitionType,
 	durationMs: number
 ): TransitionPlan | null {
-	if (type !== 'fade' || durationMs <= 0) return null;
-	// Re-taking the scene already on air is a no-op, not a fade to itself.
+	if ((type !== 'fade' && type !== 'slide') || durationMs <= 0) return null;
+	// Re-taking the scene already on air is a no-op.
 	if (from === to) return null;
 	return { fromSceneId: from, durationMs, type };
 }
@@ -106,6 +131,7 @@ export function takeToProgram(
 	}
 	const source = studio.scenes.find((scene) => scene.id === sceneId);
 	if (!source) return null;
+	cancelTBar();
 	const reveal = !preserveBlack && (studio.programBlack || programBlackOpacity() > 0);
 	if (reveal) fadeBlackTo(false, type === 'fade' ? durationMs : 0);
 	const frozenFrom =
@@ -134,6 +160,7 @@ export function takeToProgram(
 
 export function setStudioMode(enabled: boolean) {
 	if (studio.settings.studioMode === enabled) return;
+	cancelTBar();
 	studio.programSceneId = studio.activeSceneId;
 	studio.programSceneSnapshot = enabled ? snapshotForProgram(activeScene()) : null;
 	studio.settings.studioMode = enabled;
@@ -151,6 +178,7 @@ export function selectScene(sceneId: string) {
 	const from = onAirSceneId();
 	const outgoing = activeScene();
 	if (outgoing.id !== sceneId) {
+		cancelTBar();
 		// A recording in Preview otherwise keeps running while its scene is
 		// hidden. It can finish before the operator comes back to resume it.
 		// Preserve any element still in Program, including a pinned snapshot.
@@ -447,20 +475,44 @@ export function renderFrame(
 	ctx.save();
 	ctx.fillStyle = '#000000';
 	ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-	const fade = withTransition ? transition : null;
-	const progress = fade ? (performance.now() - fade.startedAt) / fade.durationMs : 1;
-	if (fade && progress >= 1) {
+	const animation = withTransition ? transition : null;
+	const manual = withTransition ? manualScene : null;
+	const progress = animation
+		? (performance.now() - animation.startedAt) / animation.durationMs
+		: manual
+			? studio.tBarPosition / 100
+			: 1;
+	if (animation && progress >= 1) {
 		transition = null;
 		releaseUnusedPins(pinnedIds(studio.programSceneSnapshot));
 	}
 	if (black < 1) {
 		const currentScene = withTransition && studio.settings.studioMode ? programScene() : sceneId;
-		const scene = fade && progress < 1 ? scratchContext(ctx.canvas.width, ctx.canvas.height) : null;
-		if (scene && fade) {
-			drawScene(ctx, fade.fromScene ?? fade.fromSceneId, nowMs);
-			drawScene(scene, currentScene, nowMs);
-			ctx.globalAlpha = progress;
-			ctx.drawImage(scene.canvas, 0, 0);
+		const outgoing = manual ? currentScene : (animation?.fromScene ?? animation?.fromSceneId);
+		const scene =
+			manual || (animation && progress < 1)
+				? scratchContext(ctx.canvas.width, ctx.canvas.height)
+				: null;
+		if (scene && outgoing) {
+			const { width, height } = ctx.canvas;
+			if (manual || animation?.type === 'slide') {
+				// Complete pictures fill the frame even when a scene has transparent areas.
+				scene.fillStyle = '#000000';
+				scene.fillRect(0, 0, width, height);
+			}
+			drawScene(scene, manual ?? currentScene, nowMs);
+			if (animation?.type === 'slide') {
+				const offset = Math.round(progress * width);
+				ctx.save();
+				ctx.translate(-offset, 0);
+				drawScene(ctx, outgoing, nowMs);
+				ctx.restore();
+				ctx.drawImage(scene.canvas, width - offset, 0);
+			} else {
+				drawScene(ctx, outgoing, nowMs);
+				ctx.globalAlpha = progress;
+				ctx.drawImage(scene.canvas, 0, 0);
+			}
 		} else {
 			drawScene(ctx, currentScene, nowMs);
 		}
@@ -476,10 +528,9 @@ export function renderFrame(
 /** Drives renderFrame at the configured fps. Returns a stop function.
  *
  *  WebKit stops requestAnimationFrame outright once the page is hidden, so the
- *  loop falls back to a timer — which WebKit throttles to about 1 Hz, but a
- *  stuttering picture beats a frozen one. macOS window-occlusion detection is
- *  disabled at startup (see src-tauri/src/lib.rs) so merely covering the window
- *  does not count as hidden; minimising it still does. */
+ *  loop falls back to a timer. Studio disables WebKit's hidden-page timer
+ *  throttling when the macOS webview supports it. Covering the window does
+ *  not count as hidden, because occlusion detection is disabled at startup. */
 export function startRenderLoop(
 	canvas: HTMLCanvasElement,
 	sceneId: () => string,
@@ -496,12 +547,11 @@ export function startRenderLoop(
 	const tick = (now: number) => {
 		if (stopped) return;
 		const interval = 1000 / Math.max(1, fps());
-		if (now - last >= interval - 1) {
-			// Carry the leftover instead of snapping to `now`: on a display whose
-			// refresh is not a multiple of the target (100 Hz against 30 fps) the
-			// error compounds and every render slips to the next tick — 25 fps
-			// delivered for 30 asked. Keeping the phase averages out to the target.
-			last = now - ((now - last) % interval);
+		const elapsed = now - last + 1;
+		if (elapsed >= interval) {
+			// Use the same 1 ms tolerance to advance the schedule so an early
+			// display tick consumes its frame instead of rendering it twice.
+			last += Math.floor(elapsed / interval) * interval;
 			renderFrame(ctx, sceneId(), withTransition);
 			if (withTransition) frames++;
 		}

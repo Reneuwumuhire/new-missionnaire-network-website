@@ -212,8 +212,9 @@ mod url_tests {
 }
 
 #[tauri::command]
-fn check_ffmpeg() -> Result<FfmpegInfo, String> {
-	ffmpeg::probe_ffmpeg()
+async fn check_ffmpeg() -> Result<FfmpegInfo, String> {
+	tauri::async_runtime::spawn_blocking(ffmpeg::probe_ffmpeg)
+		.await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -243,19 +244,19 @@ async fn extract_reference_features(path: String) -> Result<reference::Reference
 struct ManualRecorder(Encoder);
 
 #[tauri::command]
-fn start_stream(
+async fn start_stream(
 	app: AppHandle,
-	encoder: State<'_, Encoder>,
-	manual: State<'_, ManualRecorder>,
 	config: StreamConfig,
 	group: String,
 ) -> Result<StartedStream, String> {
-	let (command, local_recording_path, run_id) = if group == "recording" {
-		manual.0.start(&app, config, &group)?
-	} else {
-		encoder.start(&app, config, &group)?
-	};
-	Ok(StartedStream { command, local_recording_path, run_id })
+	tauri::async_runtime::spawn_blocking(move || {
+		let (command, local_recording_path, run_id) = if group == "recording" {
+			app.state::<ManualRecorder>().0.start(&app, config, &group)?
+		} else {
+			app.state::<Encoder>().start(&app, config, &group)?
+		};
+		Ok(StartedStream { command, local_recording_path, run_id })
+	}).await.map_err(|error| error.to_string())?
 }
 
 fn studio_post(body: String, authorization: String, base_url: String, path: &str) -> Result<String, String> {
@@ -868,7 +869,15 @@ pub fn run() {
 		.setup(|app| {
 			let dir = app.path().app_log_dir().map_err(|error| error.to_string())?;
 			let logs = diagnostics::Logs::new(dir);
-			if let Err(error) = logs.append("studio", &format!("Started version {}", app.package_info().version)) {
+			let platform = std::env::consts::OS.to_owned();
+			#[cfg(windows)]
+			let platform = {
+				let version = windows_version::OsVersion::current();
+				format!("{platform} {}.{}.{}", version.major, version.minor, version.build)
+			};
+			if let Err(error) = logs.append("studio", &format!(
+				"Started version {} ({platform}, {})", app.package_info().version, std::env::consts::ARCH,
+			)) {
 				eprintln!("[studio] unable to write diagnostics: {error}");
 			}
 			app.manage(logs);
@@ -876,6 +885,22 @@ pub fn run() {
 			// window that never activates is reported as hidden by WebKit, which
 			// throttles the compositor down to a frame a second.
 			if let Some(window) = app.get_webview_window("main") {
+				#[cfg(target_os = "macos")]
+				let _ = window.with_webview(|webview| {
+					use objc2::{msg_send, sel};
+					use objc2::runtime::{AnyObject, Bool};
+					// Tauri's inactive scheduling policy leaves WebKit's hidden-page
+					// DOM timer alignment enabled, which limits minimized Program to 1 fps.
+					unsafe {
+						let view = webview.inner().cast::<AnyObject>();
+						let config: *mut AnyObject = msg_send![view, configuration];
+						let prefs: *mut AnyObject = msg_send![config, preferences];
+						let supports: Bool = msg_send![prefs, respondsToSelector: sel!(_setHiddenPageDOMTimerThrottlingEnabled:)];
+						if supports.as_bool() {
+							let _: () = msg_send![prefs, _setHiddenPageDOMTimerThrottlingEnabled: Bool::NO];
+						}
+					}
+				});
 				let _ = window.set_focus();
 			}
 			Ok(())

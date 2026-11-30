@@ -14,6 +14,7 @@
 	import MixerDock from './components/MixerDock.svelte';
 	import Modal from './components/Modal.svelte';
 	import Preview from './components/Preview.svelte';
+	import QuickTransitions from './components/QuickTransitions.svelte';
 	import PreflightPanel from './components/PreflightPanel.svelte';
 	import PreviousSessionDialog from './components/PreviousSessionDialog.svelte';
 	import PropertiesPanel from './components/PropertiesPanel.svelte';
@@ -23,6 +24,7 @@
 	import SetupDialog from './components/SetupDialog.svelte';
 	import SourcesDock from './components/SourcesDock.svelte';
 	import Splitter from './components/Splitter.svelte';
+	import TransitionBar from './components/TransitionBar.svelte';
 	import TransitionsDock from './components/TransitionsDock.svelte';
 	import { stopAppAudio } from './lib/appaudio.svelte';
 	import { restoreSavedSources } from './lib/source-restore';
@@ -35,13 +37,7 @@
 		toggleManualRecording,
 		uptimeLabel
 	} from './lib/broadcast.svelte';
-	import {
-		frameCount,
-		selectScene,
-		setStudioMode,
-		takeToProgram,
-		type TransitionType
-	} from './lib/compositor';
+	import { frameCount, selectScene, setStudioMode, takeToProgram } from './lib/compositor';
 	import { lyrics, step } from './lib/lyrics.svelte';
 	import {
 		askForMicrophone,
@@ -429,6 +425,12 @@
 	function onKeydown(event: KeyboardEvent) {
 		if (document.querySelector('dialog[open]')) return;
 		if (isTyping(event.target) || event.metaKey || event.ctrlKey) return;
+		if (
+			(event.key === 'Enter' || event.key === ' ') &&
+			event.target instanceof Element &&
+			event.target.closest('[data-quick-transitions] button')
+		)
+			return;
 		// Advancing lyrics is the one thing an operator does constantly, so it
 		// gets the biggest key on the keyboard.
 		if (event.key === ' ' || event.key === 'ArrowDown' || event.key === 'ArrowRight') {
@@ -550,15 +552,6 @@
 			? Math.max(0, Math.floor((now - liveSession.activeStartedAt) / 1000))
 			: 0
 	);
-
-	const QUICK: { type: TransitionType; label: () => string }[] = [
-		{ type: 'cut', label: () => t('transitions.cut') },
-		{ type: 'fade', label: () => t('transitions.fade') },
-		{
-			type: 'fadeToBlack',
-			label: () => t(studio.programBlack ? 'transitions.fadeFromBlack' : 'transitions.fadeToBlack')
-		}
-	];
 
 	// ── Panel resizing ────────────────────────────────────
 	let dockRow = $state<HTMLDivElement | null>(null);
@@ -692,7 +685,7 @@
 					/>
 					<div
 						bind:clientHeight={transitionHeight}
-						class="mt-7 w-44 shrink-0 self-center space-y-2 bg-ink-900 p-2"
+						class="mt-7 w-48 shrink-0 self-center space-y-2 bg-ink-900 p-2"
 					>
 						<button
 							class="studio-btn-primary min-h-9 w-full px-2.5 text-center tracking-normal"
@@ -703,37 +696,8 @@
 						>
 							{t('preview.transition')}
 						</button>
-						<div class="border-t border-ink-700 pt-2">
-							<p class="mb-1.5 text-[12px] font-medium text-muted">
-								{t('transitions.quick')}
-							</p>
-							<div class="space-y-1">
-								{#each QUICK as quick (quick.type)}
-									<button
-										class="studio-chip flex min-h-8 w-full items-center justify-between gap-2 py-1 text-left {quick.type ===
-											'fadeToBlack' && studio.programBlack
-											? 'border-primary/60 bg-primary/15 text-accent'
-											: ''}"
-										disabled={!canTake && quick.type !== 'fadeToBlack'}
-										aria-pressed={quick.type === 'fadeToBlack' ? studio.programBlack : undefined}
-										onclick={() =>
-											takeToProgram(
-												studio.activeSceneId,
-												quick.type === 'cut' ? 0 : studio.settings.transitionMs,
-												undefined,
-												quick.type
-											)}
-									>
-										<span>{quick.label()}</span>
-										{#if quick.type === 'fadeToBlack' && studio.programBlack}
-											<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true"
-											></span>
-										{/if}
-									</button>
-								{/each}
-							</div>
-						</div>
-						<TransitionsDock embedded />
+						<QuickTransitions {canTake} />
+						<TransitionBar />
 					</div>
 				{/if}
 				<Preview
