@@ -34,7 +34,7 @@ it('rejects non-S3 URLs before fetching', async () => {
 	expect(fetch).not.toHaveBeenCalled();
 });
 
-it('adds a visible play icon only when requested by a live preview', async () => {
+it.each(['large', '1'])('adds a large play icon for play=%s', async (play) => {
 	const original = await sharp({
 		create: { width: 800, height: 450, channels: 3, background: '#cc7722' }
 	})
@@ -43,12 +43,21 @@ it('adds a visible play icon only when requested by a live preview', async () =>
 	const fetch = vi.fn().mockResolvedValue(new Response(new Uint8Array(original)));
 	const response = await GET({
 		url: new URL(
-			'https://missionnaire.net/_vercel/image?url=https://missionnaire-bucket.s3.af-south-1.amazonaws.com/live.png&play=1'
+			`https://missionnaire.net/_vercel/image?url=https://missionnaire-bucket.s3.af-south-1.amazonaws.com/live.png&play=${play}`
 		),
 		fetch
 	} as any);
 	const image = sharp(Buffer.from(await response.arrayBuffer()));
-	const center = await image.extract({ left: 400, top: 225, width: 1, height: 1 }).raw().toBuffer();
+	const center = await image
+		.clone()
+		.extract({ left: 400, top: 225, width: 1, height: 1 })
+		.raw()
+		.toBuffer();
+	const upperBadge = await image
+		.extract({ left: 400, top: 140, width: 1, height: 1 })
+		.raw()
+		.toBuffer();
 	expect(center[1]).toBeGreaterThan(200);
+	expect(upperBadge[1]).toBeLessThan(70);
 	expect(Number(response.headers.get('content-length'))).toBeLessThan(300_000);
 });
