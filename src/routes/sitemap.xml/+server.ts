@@ -2,6 +2,7 @@ import { SITE_URL } from '$lib/seo';
 import { publicHymnFilter } from '$lib/server/hymns';
 import { publicLiteratureFilter } from '$lib/server/literature';
 import { getTranscriptionSitemapEntries } from '$lib/server/transcriptions';
+import { hymnPath } from '$lib/utils/songSlug';
 import { getDb } from '../../db/mongo';
 import { buildSermonSlug, type SermonSlugInput } from '../../utils/sermonSlug';
 
@@ -77,6 +78,7 @@ export async function GET() {
 			.find(publicHymnFilter, {
 				projection: {
 					_id: 1,
+					title: 1,
 					updatedAt: 1,
 					updated_at: 1,
 					uploaded_at: 1
@@ -143,7 +145,7 @@ export async function GET() {
 	}
 	for (const hymn of hymns) {
 		entries.set(
-			`/musique/cantiques/${hymn._id}`,
+			hymnPath(hymn._id.toHexString(), hymn.title),
 			pickLastmod(hymn, ['updatedAt', 'updated_at', 'uploaded_at'])
 		);
 	}

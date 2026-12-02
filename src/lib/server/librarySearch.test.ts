@@ -62,6 +62,20 @@ it('maps timed snippets and safe document links', () => {
 	).toBe('');
 });
 
+it('links songs to their canonical pages and keeps matching lyrics in the passage reader', () => {
+	const row = {
+		id: '6951b3fbb0b75a82ff162d9d',
+		type: 'songs',
+		title: 'Nageze ku Mwami Yesu',
+		audioUrl: 'https://assets.test/hymn.mp3'
+	};
+	const path = `/musique/cantiques/nageze-ku-mwami-yesu-${row.id}`;
+	expect(toLibraryResult(row, 'Nageze').href).toBe(path);
+	const lyricsResult = toLibraryResult({ ...row, part: { text: 'Nageze' } }, 'Nageze');
+	expect(lyricsResult.href).toBe(`/lecture/songs/${row.id}?q=Nageze`);
+	expect(lyricsResult.sourceHref).toBe(path);
+});
+
 // Optional real-Mongo integration suite. Never touches the application's database.
 const uri = process.env.LIBRARY_TEST_MONGODB_URI;
 describe.skipIf(!uri)('library search Mongo integration', () => {
