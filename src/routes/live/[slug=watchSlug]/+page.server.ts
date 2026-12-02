@@ -5,13 +5,12 @@ import type { PageServerLoad } from './$types';
 const DEFAULT_DESC =
 	'Écoutez Missionnaire Network en direct audio. Prédications et cantiques du Message de l’Heure en streaming continu.';
 
-// The audience/broadcast schedule lives in Berlin/Zurich time — used only for
-// the crawler-facing description; the on-page countdown renders in the
-// viewer's local timezone client-side.
+// Shared previews are generated once for all viewers. The watch page can use
+// the viewer's device timezone after they open the link.
 function formatScheduledAtFr(iso: string): string {
 	try {
 		return new Intl.DateTimeFormat('fr-FR', {
-			timeZone: 'Europe/Zurich',
+			timeZone: 'Africa/Kigali',
 			dateStyle: 'full',
 			timeStyle: 'short'
 		}).format(new Date(iso));
@@ -58,7 +57,7 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 			: new URL(rawThumb, url.origin).toString()
 		: null;
 	const ogImageOptimized = ogImage
-		? `${url.origin}/_vercel/image?url=${encodeURIComponent(ogImage)}&w=1080&q=50&play=1`
+		? `${url.origin}/_vercel/image?url=${encodeURIComponent(ogImage)}&w=1080&q=50&play=large`
 		: null;
 
 	const scheduledAtFr = formatScheduledAtFr(live.scheduled_at);
@@ -69,7 +68,7 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 		metaDescription = live.description || DEFAULT_DESC;
 	} else if (phase === 'scheduled') {
 		metaTitle = `Direct programmé : ${live.title}`;
-		metaDescription = `Le ${scheduledAtFr} — ${live.description || 'sur Missionnaire Network.'}`;
+		metaDescription = `Le ${scheduledAtFr} (heure de Kigali) — ${live.description || 'sur Missionnaire Network.'}`;
 	} else if (phase === 'cancelled') {
 		metaTitle = `${live.title} — direct annulé`;
 		metaDescription = DEFAULT_DESC;

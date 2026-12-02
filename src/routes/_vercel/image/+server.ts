@@ -22,7 +22,7 @@ export const GET: RequestHandler = async ({ url, fetch }) => {
 	}
 	const width = Number(url.searchParams.get('w') || 1080);
 	const quality = Number(url.searchParams.get('q') || 50);
-	const play = url.searchParams.get('play') === '1';
+	const play = url.searchParams.get('play');
 	if (
 		!Number.isInteger(width) ||
 		width < 24 ||
@@ -60,15 +60,16 @@ export const GET: RequestHandler = async ({ url, fetch }) => {
 		.resize({ width, withoutEnlargement: true })
 		.flatten({ background: '#ffffff' })
 		.toBuffer();
-	const { width: imageWidth, height: imageHeight } = await sharp(resized).metadata();
-	const playSize = Math.round(Math.min(imageWidth!, imageHeight!) * 0.2);
-	const playIcon = Buffer.from(
-		`<svg width="${playSize}" height="${playSize}" xmlns="http://www.w3.org/2000/svg"><circle cx="${playSize / 2}" cy="${playSize / 2}" r="${playSize * 0.48}" fill="#000" fill-opacity=".62"/><path d="M ${playSize * 0.39} ${playSize * 0.27} L ${playSize * 0.39} ${playSize * 0.73} L ${playSize * 0.75} ${playSize * 0.5} Z" fill="#fff"/></svg>`
-	);
-	const image = await sharp(resized)
-		.composite(play ? [{ input: playIcon, gravity: 'centre' }] : [])
-		.jpeg({ quality, mozjpeg: true })
-		.toBuffer();
+	const preview = sharp(resized);
+	if (play === 'large' || play === '1') {
+		const { width: imageWidth, height: imageHeight } = await preview.metadata();
+		const playSize = Math.max(1, Math.round(Math.min(imageWidth, imageHeight) * 0.46));
+		const playIcon = Buffer.from(
+			`<svg width="${playSize}" height="${playSize}" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><circle cx="50" cy="50" r="48" fill="#000" fill-opacity=".62"/><path d="M 35 29 L 35 71 L 71 50 Z" fill="#fff" stroke="#fff" stroke-width="5" stroke-linejoin="round"/></svg>`
+		);
+		preview.composite([{ input: playIcon, gravity: 'centre' }]);
+	}
+	const image = await preview.jpeg({ quality, mozjpeg: true }).toBuffer();
 	return new Response(new Uint8Array(image), {
 		headers: {
 			'Content-Type': 'image/jpeg',
