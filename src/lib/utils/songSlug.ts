@@ -36,3 +36,8 @@ export function songSlug(title: string | null | undefined): string {
 export function looksLikeObjectId(value: string): boolean {
 	return /^[a-f0-9]{24}$/i.test(value);
 }
+
+export function hymnPath(id: string, title: string): string {
+	const slug = songSlug(title).slice(0, 100).replace(EDGE_HYPHENS, '');
+	return `/musique/cantiques/${slug ? `${slug}-` : ''}${id.toLowerCase()}`;
+}

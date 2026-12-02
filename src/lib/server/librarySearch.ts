@@ -2,6 +2,7 @@ import type { Db, Document } from 'mongodb';
 import { getDb } from '../../db/mongo';
 import { buildSermonSlug } from '../../utils/sermonSlug';
 import { buildFuzzySearchPattern } from '$lib/utils/searchText';
+import { hymnPath, looksLikeObjectId } from '$lib/utils/songSlug';
 import {
 	passagePattern,
 	passageWordPatterns,
@@ -448,11 +449,19 @@ export function toLibraryResult(
 	language = ''
 ): LibraryResult {
 	const type = row.type as LibraryType;
+	const songHref =
+		type === 'songs' &&
+		looksLikeObjectId(row.id) &&
+		typeof row.title === 'string' &&
+		row.title.trim() &&
+		/^https?:\/\//i.test(row.audioUrl)
+			? hymnPath(row.id, row.title)
+			: '';
 	let href =
 		type === 'sermons'
 			? `/predications/${buildSermonSlug(row)}`
 			: type === 'songs'
-				? `/musique?play=${encodeURIComponent(row.id)}`
+				? songHref || `/musique?play=${encodeURIComponent(row.id)}`
 				: type === 'recordings'
 					? `/live/rediffusions/${encodeURIComponent(row.id)}`
 					: publicAssetUrl(row.url);

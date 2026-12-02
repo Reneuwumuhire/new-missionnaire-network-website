@@ -45,7 +45,7 @@
 		recentlyPlayed,
 		favorites
 	} from '$lib/stores/musicHistory';
-	import { songSlug } from '$lib/utils/songSlug';
+	import { hymnPath, songSlug } from '$lib/utils/songSlug';
 	// ── BEGIN: cached filter imports (added) ──────────────────────
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { cachedUrls, refreshCachedUrls, isUrlCached } from '$lib/audioCache';
@@ -1429,7 +1429,7 @@
 								>
 									{#if song._id && song.title && song.s3_url}
 										<a
-											href={`/musique/cantiques/${song._id}`}
+											href={hymnPath(song._id, song.title)}
 											onclick={(event) => event.stopPropagation()}
 											class="underline-offset-2 hover:underline">{song.title}</a
 										>
