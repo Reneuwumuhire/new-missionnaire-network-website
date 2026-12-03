@@ -26,7 +26,12 @@ export type PublicationPost = {
 	source?: { kind: 'recording' | 'sermon'; id: string } | null;
 };
 
-export type SourceResources = { pdf?: unknown; videoId?: unknown; thumbnail?: unknown };
+export type SourceResources = {
+	pdf?: unknown;
+	printPdf?: unknown;
+	videoId?: unknown;
+	thumbnail?: unknown;
+};
 
 export function addMissingPdfLink(links: PublicationLink[], value: unknown): PublicationLink[] {
 	if (links.some(({ kind }) => kind === 'pdf')) return links;
@@ -77,13 +82,18 @@ export function applySourceResources(
 ): PublicationPost {
 	const sourceThumbnail =
 		post.source?.kind === 'recording' ? publicAssetUrl(resources?.thumbnail) : '';
+	const links =
+		post.source?.kind === 'recording'
+			? addMissingRecordingLinks(post.links, resources?.videoId, resources?.pdf)
+			: addMissingPdfLink(post.links, resources?.pdf);
+	const printHref = publicAssetUrl(resources?.printPdf);
 	return {
 		...post,
 		image: post.image || sourceThumbnail,
 		links:
-			post.source?.kind === 'recording'
-				? addMissingRecordingLinks(post.links, resources?.videoId, resources?.pdf)
-				: addMissingPdfLink(post.links, resources?.pdf)
+			printHref && !links.some(({ kind }) => kind === 'pdf-print')
+				? [...links, { label: 'Ouvrir le PDF imprimable', href: printHref, kind: 'pdf-print' }]
+				: links
 	};
 }
 
@@ -169,7 +179,9 @@ export async function getExtraitFeed() {
 				objectIdString.safeParse(post.source.id).success &&
 				(!post.image ||
 					!post.links.some(({ kind }) => kind === 'pdf') ||
-					(post.source.kind === 'recording' && !post.links.some(({ kind }) => kind === 'video')))
+					(post.source.kind === 'recording' &&
+						(!post.links.some(({ kind }) => kind === 'video') ||
+							!post.links.some(({ kind }) => kind === 'pdf-print'))))
 		);
 		const sourceIds = (kind: 'sermon' | 'recording') =>
 			[
@@ -179,6 +191,14 @@ export async function getExtraitFeed() {
 			].map((id) => new ObjectId(id));
 		const sermonIds = sourceIds('sermon');
 		const recordingIds = sourceIds('recording');
+		const recordingIdsNeedingScreenPdf = new Set(
+			linkedPosts
+				.filter(
+					({ source, links }) =>
+						source?.kind === 'recording' && !links.some(({ kind }) => kind === 'pdf')
+				)
+				.map(({ source }) => source!.id)
+		);
 		const [sermons, recordings] = await Promise.all([
 			sermonIds.length
 				? db
@@ -194,6 +214,9 @@ export async function getExtraitFeed() {
 							{
 								projection: {
 									transcript_pdf_id: 1,
+									transcript_print_pdf_url: 1,
+									published: 1,
+									status: 1,
 									source_video_id: 1,
 									started_at: 1,
 									thumbnail_url: 1
@@ -208,13 +231,19 @@ export async function getExtraitFeed() {
 		);
 		await Promise.all(
 			recordings.map(async (recording) => {
-				const transcript = await getTranscriptForRecording({
-					transcript_pdf_id: recording.transcript_pdf_id,
-					source_video_id: recording.source_video_id ?? null,
-					started_at: recording.started_at?.toISOString?.() ?? recording.started_at ?? null
-				});
+				const transcript = recordingIdsNeedingScreenPdf.has(recording._id.toString())
+					? await getTranscriptForRecording({
+							transcript_pdf_id: recording.transcript_pdf_id,
+							source_video_id: recording.source_video_id ?? null,
+							started_at: recording.started_at?.toISOString?.() ?? recording.started_at ?? null
+						})
+					: null;
 				resourcesBySource.set(recording._id.toString(), {
 					pdf: transcript?.url,
+					printPdf:
+						recording.published === true && recording.status === 'ready'
+							? recording.transcript_print_pdf_url
+							: null,
 					videoId: recording.source_video_id,
 					thumbnail: recording.thumbnail_url
 				});

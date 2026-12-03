@@ -39,6 +39,9 @@ export default {
 	'nav.sub.extraitsText': 'Retrouvez les publications complètes de notre canal.',
 
 	// ── Publications du canal ──────────────────────────────────
+	'publications.pdfTranscript': 'Transcription PDF',
+	'publications.readPdf': 'Lire le PDF',
+	'publications.printPdf': 'Ouvrir le PDF imprimable',
 	'publications.eyebrow': 'Canal WhatsApp',
 	'publications.title': 'TRANSCRIPTION DES PRÉDICATIONS',
 	'publications.introduction':
@@ -549,6 +552,7 @@ export default {
 	'rediffDetail.shareMoment': 'Partager à partir de ce moment',
 	'rediffDetail.copyLink': 'Copier le lien',
 	'rediffDetail.transcriptPdf': 'Transcription PDF',
+	'rediffDetail.printablePdf': 'PDF imprimable',
 	'rediffDetail.watchOnYoutube': 'Voir sur YouTube',
 	'rediffDetail.about': 'À propos de ce direct',
 	'rediffDetail.close': 'Fermer',

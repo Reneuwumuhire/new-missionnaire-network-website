@@ -54,6 +54,7 @@ export const RecordingSchema = z.object({
 	/** Preferred PDF transcription attached to this recording. Usually this is
 	 *  auto-filled from an already-uploaded PDF on the linked YouTube video. */
 	transcript_pdf_id: z.string().nullable().optional(),
+	transcript_print_pdf_url: z.string().nullable().optional(),
 	/** Replay subtitles attached directly to this recording (independent of the
 	 *  scheduled-live source). When set, the public replay uses these instead of
 	 *  the scheduled-live anchor-derived subtitles. */

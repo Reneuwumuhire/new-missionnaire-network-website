@@ -1,3 +1,4 @@
+import { publicAssetUrl } from '$lib/utils/librarySearch';
 import { error } from '@sveltejs/kit';
 import { getPublishedById, getTranscriptForRecording } from '$lib/server/recordings';
 import { getScheduledLiveByRecordingId } from '../../../../db/collections';
@@ -116,5 +117,12 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		type: 'article'
 	});
 
-	return { recording, backHref, transcript, subtitles, meta };
+	return {
+		recording,
+		backHref,
+		transcript,
+		printPdfUrl: publicAssetUrl(recording.transcript_print_pdf_url),
+		subtitles,
+		meta
+	};
 };

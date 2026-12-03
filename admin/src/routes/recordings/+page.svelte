@@ -1,4 +1,6 @@
 <script lang="ts">
+	import TranscriptPdfField from '$lib/components/TranscriptPdfField.svelte';
+	import TranscriptPdfCard from '$lib/components/TranscriptPdfCard.svelte';
 	import { onMount, onDestroy, tick, untrack } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import type { ActionData, PageData } from './$types';
@@ -429,12 +431,14 @@
 	// Language of the primary/original audio — labels the replay version switch.
 	let recOriginalAudioLang = $state('rw');
 	const ORIGINAL_AUDIO_LANGS = ['rw', 'fr', 'en'] as const;
+	let recPrintPdfUrl = $state('');
+	let recPrintPdfBusy = $state(false);
 	let recPdfFile = $state<File | null>(null);
 	let recPdfError = $state<string | null>(null);
 	let recPdfUploadPct = $state<number | null>(null);
 	let recExistingTranscript = $state<RecordingTranscript | null>(null);
 	let recTranscriptLoading = $state(false);
-	let recTranscriptUploadOpen = $state(false);
+	let recPdfInput = $state<HTMLInputElement>();
 	let recPdfMode = $state<'add' | 'replace'>('add');
 	// Replay subtitles (per-recording .srt + sync offset + hide toggle).
 	let recSubtitleFile = $state<File | null>(null);
@@ -815,12 +819,12 @@
 		recFrenchAudioUploadPct = null;
 		recFrenchAudioRemove = false;
 		recOriginalAudioLang = rec.original_audio_language ?? 'rw';
+		recPrintPdfUrl = rec.transcript_print_pdf_url ?? '';
 		recPdfFile = null;
 		recPdfError = null;
 		recPdfUploadPct = null;
 		recExistingTranscript = null;
 		recTranscriptLoading = false;
-		recTranscriptUploadOpen = false;
 		recPdfMode = 'add';
 		recSubtitleFile = null;
 		recSubtitleError = null;
@@ -846,6 +850,7 @@
 	let replaySubtitleRecording = $state<Recording | null>(null);
 
 	function cancelRecordingEdit() {
+		if (recPrintPdfBusy) return;
 		if (recThumbnailPreviewUrl) URL.revokeObjectURL(recThumbnailPreviewUrl);
 		recThumbnailPreviewUrl = null;
 		recThumbnailFile = null;
@@ -865,7 +870,6 @@
 		recPdfUploadPct = null;
 		recExistingTranscript = null;
 		recTranscriptLoading = false;
-		recTranscriptUploadOpen = false;
 		recPdfMode = 'add';
 		recSubtitleFile = null;
 		recSubtitleError = null;
@@ -1009,7 +1013,6 @@
 		recPdfFile = null;
 		recPdfError = null;
 		recPdfUploadPct = null;
-		recTranscriptUploadOpen = false;
 		recPdfMode = 'add';
 	}
 
@@ -1286,7 +1289,6 @@
 				return;
 			}
 			recExistingTranscript = null;
-			recTranscriptUploadOpen = false;
 			recPdfMode = 'add';
 			toast.success($t('recordings.toast.pdfDetached'));
 		} catch {
@@ -1416,7 +1418,7 @@
 	}
 
 	async function saveRecordingMetadata(rec: Recording) {
-		if (recSaving) return;
+		if (recSaving || recPrintPdfBusy) return;
 		recSaving = true;
 		recThumbnailError = null;
 		try {
@@ -1473,6 +1475,10 @@
 			} else if (recThumbnailAction === 'remove') {
 				patch.thumbnail_url = null;
 				patch.thumbnail_s3_key = null;
+			}
+
+			if (recPrintPdfUrl !== (rec.transcript_print_pdf_url ?? '')) {
+				patch.transcript_print_pdf_url = recPrintPdfUrl || null;
 			}
 
 			const hasMetadataPatch = Object.keys(patch).length > 0;
@@ -2290,10 +2296,10 @@
 	function onLightboxKeydown(e: KeyboardEvent) {
 		if (e.key !== 'Escape') return;
 		// Escape closes the recording edit modal.
-		if (editingRecordingId && !recSaving) cancelRecordingEdit();
+		if (editingRecordingId && !recSaving && !recPrintPdfBusy) cancelRecordingEdit();
 	}
 	function onEditModalBackdropClick(e: MouseEvent) {
-		if (e.target === e.currentTarget && !recSaving) cancelRecordingEdit();
+		if (e.target === e.currentTarget && !recSaving && !recPrintPdfBusy) cancelRecordingEdit();
 	}
 	function getEditingRecording(): Recording | null {
 		if (!editingRecordingId) return null;
@@ -4424,163 +4430,123 @@
 								{/if}
 							</div>
 
-							<div
-								class="flex min-w-0 flex-col gap-2 overflow-hidden border border-stone-100 bg-stone-50/40 p-3"
+							<TranscriptPdfCard
+								label={$t('transcriptPdf.read')}
+								filename={recPdfFile?.name ?? recExistingTranscript?.filename}
 							>
-								<div class="flex flex-col gap-1">
-									<span class="text-[10px] font-semibold uppercase tracking-wider text-stone-400"
-										>{$t('recordings.edit.transcriptLabel')}</span
-									>
-									<span class="text-[10px] text-stone-400">
-										{$t('recordings.edit.transcriptAutoHint')}
-									</span>
-								</div>
-								{#if recTranscriptLoading}
-									<div class="border border-stone-200 bg-white px-3 py-2 text-xs text-stone-500">
+								{#snippet details()}
+									{#if recPdfFile}
+										{formatBytes(recPdfFile.size)}
+										{#if recPdfMode === 'replace' && recExistingTranscript}
+											· {$t('recordings.edit.willReplace', {
+												filename: recExistingTranscript.filename
+											})}
+										{/if}
+									{:else if recExistingTranscript}
+										{formatBytes(recExistingTranscript.size)}
+										{#if recExistingTranscript.publishedOn}
+											· {formatDateTime(recExistingTranscript.publishedOn)}
+										{/if}
+									{:else if recTranscriptLoading}
 										{$t('recordings.edit.transcriptSearching')}
-									</div>
-								{:else if recExistingTranscript && !recPdfFile && !recTranscriptUploadOpen}
-									<div
-										class="flex min-w-0 items-center justify-between gap-3 overflow-hidden border border-green-200 bg-green-50/70 px-3 py-2"
-									>
-										<div class="min-w-0 flex-1">
-											<p class="truncate text-xs font-medium text-green-900">
-												{recExistingTranscript.filename}
-											</p>
-											<p class="truncate text-[10px] text-green-700 tabular-nums">
-												{formatBytes(recExistingTranscript.size)}
-												{#if recExistingTranscript.publishedOn}
-													· {formatDateTime(recExistingTranscript.publishedOn)}
-												{/if}
-											</p>
-										</div>
-										<a
-											href={recExistingTranscript.url}
-											target="_blank"
-											rel="noopener noreferrer"
-											class="shrink-0 text-[10px] font-semibold uppercase tracking-[0.15em] text-green-700 hover:text-green-900"
-										>
-											{$t('recordings.common.open')}
-										</a>
-									</div>
-									<div class="flex flex-wrap items-center gap-2">
-										<span class="text-[10px] text-stone-400"
-											>{$t('recordings.edit.transcriptNoUploadNeeded')}</span
-										>
+									{:else}
+										{$t('recordings.edit.transcriptAutoHint')}
+									{/if}
+								{/snippet}
+								{#snippet actions()}
+									{#if recPdfFile}
 										<button
-											type="button"
-											onclick={() => {
-												recPdfMode = 'replace';
-												recTranscriptUploadOpen = true;
-											}}
-											disabled={recSaving}
-											class="text-[10px] font-semibold uppercase tracking-[0.15em] text-primary hover:underline disabled:opacity-50"
-										>
-											{$t('recordings.edit.replacePdf')}
-										</button>
-										<button
-											type="button"
-											onclick={() => {
-												recPdfMode = 'add';
-												recTranscriptUploadOpen = true;
-											}}
-											disabled={recSaving}
-											class="text-[10px] font-semibold uppercase tracking-[0.15em] text-primary hover:underline disabled:opacity-50"
-										>
-											{$t('recordings.edit.addAnotherPdf')}
-										</button>
-										<button
-											type="button"
-											onclick={detachRecordingTranscript}
-											disabled={recSaving}
-											class="text-[10px] font-semibold uppercase tracking-[0.15em] text-stone-500 transition-colors hover:text-red-600 hover:underline disabled:opacity-50"
-										>
-											{$t('recordings.edit.removePdf')}
-										</button>
-									</div>
-								{/if}
-								{#if recPdfFile}
-									<div
-										class="flex min-w-0 items-center justify-between gap-3 overflow-hidden border border-stone-200 bg-white px-3 py-2"
-									>
-										<div class="min-w-0 flex-1">
-											<p class="truncate text-xs font-medium text-stone-700">{recPdfFile.name}</p>
-											<p class="truncate text-[10px] text-stone-500 tabular-nums">
-												{formatBytes(recPdfFile.size)}
-												{#if recPdfMode === 'replace' && recExistingTranscript}
-													· {$t('recordings.edit.willReplace', {
-														filename: recExistingTranscript.filename
-													})}
-												{/if}
-											</p>
-										</div>
-										<button
+											class="pdf-action pdf-remove"
 											type="button"
 											onclick={clearRecPdf}
 											disabled={recSaving}
-											class="shrink-0 text-[10px] font-semibold uppercase tracking-[0.15em] text-stone-500 hover:text-red-600 disabled:opacity-50"
 										>
-											{$t('recordings.common.remove')}
+											{$t('transcriptPdf.remove')}
 										</button>
-									</div>
-									{#if recPdfUploadPct !== null}
-										<div class="flex flex-col gap-1">
-											<div
-												class="flex items-center justify-between text-[10px] font-mono text-stone-500 tabular-nums"
-											>
-												<span
-													>{recPdfUploadPct < 100
-														? $t('recordings.edit.pdfUploading')
-														: $t('recordings.edit.finalizing')}</span
-												>
-												<span>{recPdfUploadPct}%</span>
-											</div>
-											<div class="h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
-												<div
-													class="h-full bg-primary transition-[width] duration-150 ease-out"
-													style:width="{recPdfUploadPct}%"
-												></div>
-											</div>
-										</div>
-									{/if}
-								{:else if !recTranscriptLoading && (!recExistingTranscript || recTranscriptUploadOpen)}
-									<div class="flex flex-wrap items-center gap-2">
-										<label
-											class="cursor-pointer border border-stone-200 bg-white px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-stone-600 transition-colors hover:border-primary hover:text-primary"
+									{:else if !recTranscriptLoading}
+										<button
+											class="pdf-select"
+											type="button"
+											onclick={() => {
+												recPdfMode = recExistingTranscript ? 'replace' : 'add';
+												recPdfInput?.click();
+											}}
+											disabled={recSaving}
 										>
-											{recExistingTranscript && recPdfMode === 'replace'
-												? $t('recordings.edit.choosePdfReplacement')
-												: recExistingTranscript
-													? $t('recordings.edit.chooseAnotherPdf')
-													: $t('recordings.edit.addPdf')}
-											<input
-												type="file"
-												accept="application/pdf,.pdf"
-												class="hidden"
-												onchange={onRecPdfFileChange}
-												disabled={recSaving}
-											/>
-										</label>
-										<p class="text-[10px] text-stone-400">{$t('recordings.edit.pdfFormats')}</p>
+											{$t(recExistingTranscript ? 'transcriptPdf.replace' : 'transcriptPdf.choose')}
+										</button>
 										{#if recExistingTranscript}
+											<a
+												class="pdf-action"
+												href={recExistingTranscript.url}
+												target="_blank"
+												rel="noreferrer"
+											>
+												{$t('transcriptPdf.preview')}
+											</a>
 											<button
+												class="pdf-action pdf-remove"
+												type="button"
+												onclick={detachRecordingTranscript}
+												disabled={recSaving}
+											>
+												{$t('transcriptPdf.remove')}
+											</button>
+											<button
+												class="pdf-action"
 												type="button"
 												onclick={() => {
-													recTranscriptUploadOpen = false;
 													recPdfMode = 'add';
+													recPdfInput?.click();
 												}}
 												disabled={recSaving}
-												class="text-[10px] font-semibold uppercase tracking-[0.15em] text-stone-500 hover:text-stone-700 disabled:opacity-50"
 											>
-												{$t('recordings.edit.keepExisting')}
+												{$t('recordings.edit.addAnotherPdf')}
 											</button>
 										{/if}
+									{/if}
+								{/snippet}
+								<input
+									type="file"
+									accept="application/pdf,.pdf"
+									hidden
+									bind:this={recPdfInput}
+									onchange={onRecPdfFileChange}
+									disabled={recSaving}
+								/>
+								{#if recPdfFile && recPdfUploadPct !== null}
+									<div class="mt-2">
+										<div class="flex justify-between gap-2 text-xs tabular-nums text-stone-600">
+											<span>
+												{$t(
+													recPdfUploadPct < 100
+														? 'recordings.edit.pdfUploading'
+														: 'recordings.edit.finalizing'
+												)}
+											</span>
+											<span>{recPdfUploadPct}%</span>
+										</div>
+										<progress
+											class="mt-1 block h-1.5 w-full accent-primary"
+											max="100"
+											value={recPdfUploadPct}
+											aria-label={$t('recordings.edit.pdfUploading')}
+										></progress>
 									</div>
 								{/if}
 								{#if recPdfError}
-									<p class="bg-red-50 px-3 py-2 text-xs text-red-700">{recPdfError}</p>
+									<p role="alert" class="mt-2 text-sm text-red-700">{recPdfError}</p>
 								{/if}
-							</div>
+							</TranscriptPdfCard>
+
+							<TranscriptPdfField
+								label={$t('transcriptPdf.print')}
+								scope="recording"
+								optional
+								disabled={recSaving}
+								bind:value={recPrintPdfUrl}
+								bind:busy={recPrintPdfBusy}
+							/>
 
 							{#if recThumbnailError}
 								<p class="bg-red-50 px-3 py-2 text-xs text-red-700">{recThumbnailError}</p>
@@ -4993,7 +4959,7 @@
 					<button
 						type="button"
 						onclick={() => saveRecordingMetadata(editingRec)}
-						disabled={recSaving}
+						disabled={recSaving || recPrintPdfBusy}
 						class="bg-primary px-5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-white hover:bg-missionnaire-600 disabled:opacity-50"
 					>
 						{recSaving ? $t('recordings.common.saving') : $t('recordings.common.save')}

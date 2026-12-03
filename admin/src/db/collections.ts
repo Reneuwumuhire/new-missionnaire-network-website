@@ -1088,6 +1088,7 @@ export async function updateRecording(
 		peaks_duration_sec: number | null;
 		source_video_id: string | null;
 		transcript_pdf_id: string | null;
+		transcript_print_pdf_url: string | null;
 		french_audio_s3_key: string | null;
 		french_audio_s3_url: string | null;
 		french_audio_size_bytes: number | null;

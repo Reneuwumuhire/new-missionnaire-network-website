@@ -4,6 +4,7 @@
 	import { locale, t, type TranslationKey } from '../../i18n';
 	// @ts-ignore
 	import Icon from 'svelte-icons-pack/Icon.svelte';
+	import BsPrinter from 'svelte-icons-pack/bs/BsPrinter';
 	import BsEmojiSmile from 'svelte-icons-pack/bs/BsEmojiSmile';
 	import RiLogoWhatsappFill from 'svelte-icons-pack/ri/RiLogoWhatsappFill';
 	import RiSystemEyeLine from 'svelte-icons-pack/ri/RiSystemEyeLine';
@@ -312,6 +313,11 @@
 
 	<section class="feed" aria-label={$t('publications.publishedPosts')}>
 		{#each visiblePosts as post, index (post.id)}
+			{@const printPdf = post.links.find(({ kind }) => kind === 'pdf-print')}
+			{@const screenPdf = post.links.find(({ kind }) => kind === 'pdf')}
+			{@const otherLinks = printPdf
+				? post.links.filter(({ kind }) => kind !== 'pdf-print' && kind !== 'pdf')
+				: post.links}
 			{#if index === 0 || dateLabel(post.publishedAt) !== dateLabel(visiblePosts[index - 1].publishedAt)}
 				<div class="date-divider"><span>{dateLabel(post.publishedAt)}</span></div>
 			{/if}
@@ -332,12 +338,30 @@
 					<!-- bodyHtml is reduced by the importer to text plus strong/em/del/code/br only. -->
 					<div class="post-copy">{@html post.bodyHtml}</div>
 
-					{#if post.links.length}
+					{#if printPdf}
+						<div
+							class="transcript-actions"
+							role="group"
+							aria-label={$t('publications.pdfTranscript')}
+						>
+							{#if screenPdf}
+								<a href={screenPdf.href} target="_blank" rel="noreferrer">
+									{$t('publications.readPdf')}
+								</a>
+							{/if}
+							<a class="print-action" href={printPdf.href} target="_blank" rel="noreferrer">
+								<span aria-hidden="true"><Icon src={BsPrinter} size="16" /></span>
+								{$t('publications.printPdf')}
+							</a>
+						</div>
+					{/if}
+
+					{#if otherLinks.length}
 						<nav
 							class="source-links"
 							aria-label={$t('publications.resourcesFor', { date: dateLabel(post.publishedAt) })}
 						>
-							{#each post.links as link}
+							{#each otherLinks as link}
 								{#if link.href.startsWith('http')}
 									<a href={link.href} target="_blank" rel="noreferrer">{link.label}</a>
 								{:else}
@@ -733,6 +757,55 @@
 		padding-left: 0.65rem;
 		border-left: 3px solid #f59e0b;
 		color: #57534e;
+	}
+
+	.transcript-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		margin-top: 0.75rem;
+		padding-top: 0.65rem;
+		border-top: 1px solid #e7e5e4;
+	}
+
+	.transcript-actions a {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+		min-height: 44px;
+		padding: 0.4rem 0.75rem;
+		border: 1px solid #fed7aa;
+		border-radius: 0.45rem;
+		background: #fff7ed;
+		color: #9a3412;
+		font-size: 0.875rem;
+		font-weight: 650;
+		text-decoration: none;
+	}
+
+	.transcript-actions a:hover {
+		border-color: #b45309;
+	}
+
+	.transcript-actions a:focus-visible {
+		outline: 2px solid #9a4d00;
+		outline-offset: 2px;
+	}
+
+	.transcript-actions .print-action {
+		border-color: #d6d3d1;
+		background: #fff;
+		color: #44403c;
+	}
+
+	.transcript-actions .print-action:hover {
+		border-color: #78716c;
+	}
+
+	@media (max-width: 420px) {
+		.transcript-actions {
+			flex-direction: column;
+		}
 	}
 
 	.source-links {

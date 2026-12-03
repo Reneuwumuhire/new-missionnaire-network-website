@@ -10,7 +10,7 @@ import {
 	logAudit,
 	updateRecording
 } from '../../../../db/collections';
-import { deleteObject, updateDownloadFilename } from '$lib/server/s3';
+import { deleteObject, getS3Url, updateDownloadFilename } from '$lib/server/s3';
 import { parseSubtitleTriple } from '$lib/server/scheduled-live-validation';
 import {
 	ensureVideoForRecording,
@@ -36,6 +36,7 @@ export const PATCH: RequestHandler = async ({ params, request, getClientAddress,
 		thumbnail_s3_key?: unknown;
 		youtube_url?: unknown;
 		transcript_pdf_id?: unknown;
+		transcript_print_pdf_url?: unknown;
 		subtitle_srt_url?: unknown;
 		subtitle_srt_s3_key?: unknown;
 		subtitle_filename?: unknown;
@@ -52,6 +53,7 @@ export const PATCH: RequestHandler = async ({ params, request, getClientAddress,
 		thumbnail_s3_key?: string | null;
 		source_video_id?: string | null;
 		transcript_pdf_id?: string | null;
+		transcript_print_pdf_url?: string | null;
 		subtitle_srt_url?: string | null;
 		subtitle_srt_s3_key?: string | null;
 		subtitle_filename?: string | null;
@@ -180,6 +182,20 @@ export const PATCH: RequestHandler = async ({ params, request, getClientAddress,
 		updates.french_audio_s3_url = null;
 		updates.french_audio_size_bytes = null;
 		updates.french_audio_duration_sec = null;
+	}
+
+	if (Object.hasOwn(body, 'transcript_print_pdf_url')) {
+		const value = body.transcript_print_pdf_url;
+		const prefix = getS3Url('pdf/');
+		if (
+			value !== null &&
+			(typeof value !== 'string' ||
+				!value.startsWith(prefix) ||
+				!/^\d{4}\/\d{2}\/recording\/[a-f0-9-]{36}\/[^/?#]+\.pdf$/i.test(value.slice(prefix.length)))
+		) {
+			throw error(400, 'Le PDF imprimable est invalide');
+		}
+		updates.transcript_print_pdf_url = value;
 	}
 
 	// `transcript_pdf_id: 'none'` (detach) is applied further below, after the

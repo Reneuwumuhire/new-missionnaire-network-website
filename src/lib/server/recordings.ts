@@ -19,6 +19,7 @@ const RECORDING_DETAIL_PROJECTION = {
 	description: 1,
 	source_video_id: 1,
 	transcript_pdf_id: 1,
+	transcript_print_pdf_url: 1,
 	view_count: 1,
 	subtitle_srt_url: 1,
 	subtitle_srt_s3_key: 1,
@@ -116,6 +117,7 @@ export interface PublishedRecording {
 	source_video_id: string | null;
 	/** Preferred transcript PDF explicitly attached from admin. */
 	transcript_pdf_id: string | null;
+	transcript_print_pdf_url: string | null;
 	/** Cumulative number of views. Stored on the doc and incremented by a
 	 *  separate fire-and-forget endpoint, so reading it here costs nothing
 	 *  extra — it rides along on the findOne the page already does. */
@@ -154,6 +156,7 @@ interface RecordingRow {
 	description?: string | null;
 	source_video_id?: string | null;
 	transcript_pdf_id?: string | null;
+	transcript_print_pdf_url?: string | null;
 	view_count?: number | null;
 	subtitle_srt_url?: string | null;
 	subtitle_srt_s3_key?: string | null;
@@ -179,6 +182,7 @@ function toPublic(doc: RecordingRow): PublishedRecording {
 		description: doc.description ?? null,
 		source_video_id: doc.source_video_id ?? null,
 		transcript_pdf_id: doc.transcript_pdf_id ?? null,
+		transcript_print_pdf_url: doc.transcript_print_pdf_url ?? null,
 		view_count: typeof doc.view_count === 'number' && doc.view_count > 0 ? doc.view_count : 0,
 		subtitle_srt_url: doc.subtitle_srt_url ?? null,
 		subtitle_srt_s3_key: doc.subtitle_srt_s3_key ?? null,
