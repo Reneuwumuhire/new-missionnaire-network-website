@@ -6,6 +6,8 @@ import type { PageServerLoad } from './$types';
 import { getDb } from '../../db/mongo';
 import { getPermissions } from '$lib/models/admin-user';
 import { deleteObject, getS3Url } from '$lib/server/s3';
+import { getTranscriptPdfForRecording } from '$lib/server/video-sync';
+import { sourcePublicUrl } from '$lib/extrait-source';
 import { whatsappExcerpt, whatsappToHtml } from '$lib/whatsapp-format';
 
 const linkFields = [
@@ -13,6 +15,7 @@ const linkFields = [
 	['liveUrl', 'Écouter la retransmission', 'live'],
 	['videoUrl', 'Voir la vidéo', 'video'],
 	['pdfUrl', 'Lire le PDF', 'pdf'],
+	['printPdfUrl', 'Ouvrir le PDF imprimable', 'pdf-print'],
 	['audioUrl', 'Écouter l’audio', 'audio'],
 	['transcriptionUrl', 'Lire la transcription', 'transcription']
 ] as const;
@@ -85,12 +88,8 @@ function formValues(formData: FormData) {
 
 function validLink(value: string): boolean {
 	if (!value) return true;
-	if (value.startsWith('/') && !value.startsWith('//')) return true;
-	try {
-		return ['http:', 'https:'].includes(new URL(value).protocol);
-	} catch {
-		return false;
-	}
+	if (value.startsWith('/') && !value.startsWith('//') && !/[\\\s]/.test(value)) return true;
+	return Boolean(sourcePublicUrl(value));
 }
 
 function serialize(post: Record<string, any>) {
@@ -165,9 +164,27 @@ export const load: PageServerLoad = async ({ url, fetch, cookies }) => {
 		: [];
 	const byId = new Map(overlays.map((post) => [post._id.toString(), post]));
 	const archivedEdit = archived?.find(({ id }) => id === requestedId);
+	const editedPost = edit ? serialize(edit) : archivedEdit ? serializeArchive(archivedEdit) : null;
+	const linkedRecording =
+		editedPost?.sourceKind === 'recording' && objectIdString.safeParse(editedPost.sourceId).success
+			? await db.collection('recordings').findOne(
+					{ _id: new ObjectId(editedPost.sourceId), published: true, status: 'ready' },
+					{
+						projection: { transcript_pdf_id: 1, source_video_id: 1, transcript_print_pdf_url: 1 }
+					}
+				)
+			: null;
+	const linkedTranscript = linkedRecording
+		? await getTranscriptPdfForRecording({
+				transcript_pdf_id: linkedRecording.transcript_pdf_id,
+				source_video_id: linkedRecording.source_video_id
+			})
+		: null;
 
 	return {
-		edit: edit ? serialize(edit) : archivedEdit ? serializeArchive(archivedEdit) : null,
+		edit: editedPost,
+		sourcePdfUrl: linkedTranscript?.url ?? '',
+		sourcePrintPdfUrl: sourcePublicUrl(linkedRecording?.transcript_print_pdf_url),
 		recent: recent.map(serialize),
 		archived: (archived ?? []).map((post) => {
 			const overlay = byId.get(post.id);

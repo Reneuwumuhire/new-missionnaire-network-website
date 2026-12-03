@@ -40,6 +40,9 @@ const en: Record<keyof typeof fr, string> = {
 	'nav.sub.extraitsText': 'Read the complete posts from our channel.',
 
 	// ── Channel posts ──────────────────────────────────────────
+	'publications.pdfTranscript': 'PDF transcript',
+	'publications.readPdf': 'Read PDF',
+	'publications.printPdf': 'Open printable PDF',
 	'publications.eyebrow': 'WhatsApp channel',
 	'publications.title': 'SERMON TRANSCRIPTIONS',
 	'publications.introduction':
@@ -545,6 +548,7 @@ const en: Record<keyof typeof fr, string> = {
 	'rediffDetail.shareMoment': 'Share from this moment',
 	'rediffDetail.copyLink': 'Copy link',
 	'rediffDetail.transcriptPdf': 'PDF transcript',
+	'rediffDetail.printablePdf': 'Printable PDF',
 	'rediffDetail.watchOnYoutube': 'Watch on YouTube',
 	'rediffDetail.about': 'About this broadcast',
 	'rediffDetail.close': 'Close',

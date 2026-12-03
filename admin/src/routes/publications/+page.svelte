@@ -1,4 +1,5 @@
 <script lang="ts">
+	import TranscriptPdfField from '$lib/components/TranscriptPdfField.svelte';
 	import { enhance } from '$app/forms';
 	import { tick, untrack } from 'svelte';
 	import type { ActionData, PageData } from './$types';
@@ -10,7 +11,9 @@
 	const initial = untrack(() => ({
 		edit: data.edit,
 		savedValues: form?.values,
-		defaultPublishedAt: data.defaultPublishedAt
+		defaultPublishedAt: data.defaultPublishedAt,
+		sourcePdfUrl: data.sourcePdfUrl,
+		sourcePrintPdfUrl: data.sourcePrintPdfUrl
 	}));
 	const edit = initial.edit;
 	const savedValues = initial.savedValues;
@@ -38,6 +41,11 @@
 	let liveUrl: string = $state(savedValues?.liveUrl ?? existingLink('live'));
 	let videoUrl: string = $state(savedValues?.videoUrl ?? existingLink('video'));
 	let pdfUrl: string = $state(savedValues?.pdfUrl ?? existingLink('pdf'));
+	let printPdfUrl: string = $state(savedValues?.printPdfUrl ?? existingLink('pdf-print'));
+	let sourcePdfUrl = $state(initial.sourcePdfUrl);
+	let sourcePrintPdfUrl = $state(initial.sourcePrintPdfUrl);
+	let pdfBusy = $state(false);
+	let printPdfBusy = $state(false);
 	let audioUrl: string = $state(savedValues?.audioUrl ?? existingLink('audio'));
 	let transcriptionUrl: string = $state(
 		savedValues?.transcriptionUrl ?? existingLink('transcription')
@@ -81,7 +89,8 @@
 			{ label: $t('extraits.viewSermon'), href: sermonUrl },
 			{ label: $t('extraits.listenRebroadcast'), href: liveUrl },
 			{ label: $t('extraits.viewVideo'), href: videoUrl },
-			{ label: $t('extraits.readPdf'), href: pdfUrl },
+			{ label: $t('extraits.readPdf'), href: pdfUrl || sourcePdfUrl },
+			{ label: $t('transcriptPdf.openPrint'), href: printPdfUrl || sourcePrintPdfUrl, print: true },
 			{ label: $t('extraits.listenAudio'), href: audioUrl },
 			{ label: $t('extraits.readTranscript'), href: transcriptionUrl }
 		].filter((link) => link.href)
@@ -189,7 +198,9 @@
 		sermonUrl = selected.sermonUrl;
 		liveUrl = selected.liveUrl;
 		videoUrl = selected.videoUrl;
-		pdfUrl = selected.pdfUrl;
+		if (source.kind === 'sermon' && !pdfUrl) pdfUrl = selected.pdfUrl;
+		sourcePdfUrl = source.kind === 'recording' ? selected.pdfUrl : '';
+		sourcePrintPdfUrl = source.links.find(({ kind }) => kind === 'pdf-print')?.href ?? '';
 		audioUrl = selected.audioUrl;
 		transcriptionUrl = selected.transcriptionUrl;
 		sourceSuggestions = [];
@@ -200,6 +211,8 @@
 	function changeSource() {
 		sourceKind = '';
 		sourceId = '';
+		sourcePdfUrl = '';
+		sourcePrintPdfUrl = '';
 		sourceSearch = '';
 		sourceSuggestions = [];
 		sourceSearchOpen = false;
@@ -358,7 +371,11 @@
 	method="POST"
 	action="?/save"
 	class="editor-form grid items-start gap-5 md:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_minmax(360px,520px)] xl:gap-7"
-	use:enhance={() => {
+	use:enhance={({ cancel }) => {
+		if (uploading || pdfBusy || printPdfBusy || submitting) {
+			cancel();
+			return;
+		}
 		submitting = true;
 		return async ({ update }) => {
 			submitting = false;
@@ -373,6 +390,7 @@
 	<input type="hidden" name="imageHeight" value={imageHeight} />
 	<input type="hidden" name="sourceKind" value={sourceKind} />
 	<input type="hidden" name="sourceId" value={sourceId} />
+	<input type="hidden" name="printPdfUrl" value={printPdfUrl} />
 
 	<div class="grid gap-4 sm:gap-5">
 		<section class="border border-stone-200/70 bg-white/65 p-4 sm:p-6">
@@ -595,6 +613,43 @@
 			</div>
 		</section>
 
+		<section class="border border-stone-200/70 bg-white/65 p-4 sm:p-6">
+			<h2 class="mb-3 font-display text-2xl font-semibold text-stone-800">
+				{$t('transcriptPdf.heading')}
+			</h2>
+			<div class="grid gap-3 sm:grid-cols-2">
+				<TranscriptPdfField
+					label={$t('transcriptPdf.read')}
+					scope="publication"
+					inherited={sourcePdfUrl}
+					disabled={submitting}
+					bind:value={pdfUrl}
+					bind:busy={pdfBusy}
+				/>
+				<TranscriptPdfField
+					label={$t('transcriptPdf.print')}
+					scope="publication"
+					inherited={sourcePrintPdfUrl}
+					optional
+					disabled={submitting}
+					bind:value={printPdfUrl}
+					bind:busy={printPdfBusy}
+				/>
+			</div>
+			<details class="mt-3 text-sm text-stone-600">
+				<summary class="cursor-pointer">{$t('transcriptPdf.useLink')}</summary>
+				<label class="admin-label mt-2">
+					{$t('transcriptPdf.read')}
+					<input
+						name="pdfUrl"
+						class="admin-input mt-1.5"
+						bind:value={pdfUrl}
+						placeholder="https://…pdf"
+					/>
+				</label>
+			</details>
+		</section>
+
 		<details class="links-section border border-stone-200/70 bg-white/65">
 			<summary
 				class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 p-4 sm:px-6"
@@ -647,14 +702,6 @@
 					/></label
 				>
 				<label class="admin-label"
-					>{$t('extraits.pdf')}<input
-						name="pdfUrl"
-						class="admin-input mt-1.5"
-						bind:value={pdfUrl}
-						placeholder="https://…pdf"
-					/></label
-				>
-				<label class="admin-label"
 					>{$t('extraits.audio')}<input
 						name="audioUrl"
 						class="admin-input mt-1.5"
@@ -693,7 +740,9 @@
 				<div class="preview-copy">{@html bodyHtml}</div>
 				{#if previewLinks.length}
 					<nav class="preview-links" aria-label={$t('extraits.previewLinks')}>
-						{#each previewLinks as link}<span>{link.label}</span>{/each}
+						{#each previewLinks as link}
+							<span class:print-preview={link.print}>{link.label}</span>
+						{/each}
 					</nav>
 				{/if}
 				<footer>
@@ -711,7 +760,7 @@
 				name="intent"
 				value="draft"
 				class="admin-btn-secondary w-full justify-center px-3"
-				disabled={uploading || submitting}
+				disabled={uploading || pdfBusy || printPdfBusy || submitting}
 			>
 				{#if submitting}
 					{$t('extraits.saving')}
@@ -725,7 +774,7 @@
 				name="intent"
 				value="publish"
 				class="admin-btn-primary w-full justify-center px-3"
-				disabled={uploading || submitting}
+				disabled={uploading || pdfBusy || printPdfBusy || submitting}
 			>
 				{$t('extraits.publish')}
 			</button>
@@ -1200,5 +1249,10 @@
 			transition: none;
 			animation: none;
 		}
+	}
+	.preview-links .print-preview {
+		border-color: #d6d3d1;
+		background: white;
+		color: #44403c;
 	}
 </style>

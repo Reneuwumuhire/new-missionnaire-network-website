@@ -1,4 +1,7 @@
 <script lang="ts">
+	// @ts-ignore
+	import Icon from 'svelte-icons-pack/Icon.svelte';
+	import BsPrinter from 'svelte-icons-pack/bs/BsPrinter';
 	import type { PageData } from './$types';
 	import { downloadAudioFile } from '../../../../utils/downloadAudio';
 	import { selectAudio, playlist, basePlaylist, currentIndex, isPlaying } from '$lib/stores/global';
@@ -424,12 +427,12 @@
 		return `${formatted} ${units[i]}`;
 	}
 
-	// Shared look for the secondary actions: compact outlined icon+label
-	// buttons. Hover only tints the border/label (never a solid orange
-	// fill) — the old full-width rows used `hover:bg-missionnaire` which
-	// stuck after click/tap and read as a phantom active state.
-	const secondaryAction =
-		'inline-flex flex-1 sm:flex-none min-w-fit min-h-[44px] items-center justify-center gap-2 whitespace-nowrap border px-4 py-2.5 text-[11px] font-bold uppercase tracking-[0.15em] font-body transition-colors duration-200 motion-reduce:transition-none hover:border-missionnaire/60 hover:text-missionnaire hover:bg-missionnaire/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-missionnaire/40';
+	const actionFocus =
+		'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-missionnaire';
+	const actionLabel = 'font-body text-[11px] font-bold uppercase tracking-[0.13em]';
+	const secondaryAction = `inline-flex min-h-11 items-center justify-center gap-2 border border-stone-300/70 px-3.5 py-2 text-stone-700 hover:border-missionnaire/65 hover:bg-missionnaire/5 ${actionLabel} ${actionFocus}`;
+	const resourceLabel =
+		'font-body text-[11px] font-semibold uppercase tracking-[0.15em] text-stone-600';
 </script>
 
 <!-- Title/description/og:*/canonical come from `meta` in this route's
@@ -552,9 +555,7 @@
 				<!-- Audio language switch — only when a French version is attached -->
 				{#if hasFrenchAudio}
 					<div class="mt-5">
-						<p
-							class="mb-2 text-[10px] font-bold uppercase tracking-[0.2em] text-stone-400 font-body"
-						>
+						<p class="mb-2 {resourceLabel}">
 							{$t('rediffDetail.audioLanguage')}
 						</p>
 						<div
@@ -567,10 +568,10 @@
 									type="button"
 									onclick={() => setAudioVersion(v.id)}
 									aria-pressed={audioVersion === v.id}
-									class="inline-flex min-h-[40px] items-center gap-2 rounded-full border px-4 py-2 text-xs font-bold uppercase tracking-[0.12em] font-body transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-missionnaire/40 {audioVersion ===
+									class="inline-flex min-h-11 items-center gap-2 border px-3.5 py-2 {actionLabel} {actionFocus} {audioVersion ===
 									v.id
-										? 'border-missionnaire bg-missionnaire text-white shadow-sm'
-										: 'border-stone-200/70 bg-white/50 text-stone-600 hover:border-missionnaire/50 hover:text-missionnaire'}"
+										? 'border-missionnaire/60 bg-missionnaire/10 text-stone-900'
+										: 'border-stone-300/70 text-stone-600 hover:border-missionnaire/65 hover:text-stone-900'}"
 								>
 									<svg
 										width="14"
@@ -609,8 +610,7 @@
 					</div>
 				{/if}
 
-				<!-- Primary action -->
-				<div class="mt-6">
+				<div class="mt-5 grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:flex sm:flex-wrap">
 					<button
 						type="button"
 						onclick={playRecording}
@@ -619,7 +619,7 @@
 							: $isCurrent
 								? $t('rediffDetail.resumeAria')
 								: $t('rediffDetail.listenAria')}
-						class="inline-flex min-h-[44px] w-full items-center justify-center gap-3 whitespace-nowrap bg-missionnaire px-8 py-3 text-sm font-bold uppercase tracking-[0.2em] font-body text-white transition-colors duration-200 motion-reduce:transition-none hover:bg-missionnaire/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-missionnaire/40 md:w-auto md:min-w-[14rem]"
+						class="col-span-2 inline-flex min-h-11 items-center justify-center gap-2 bg-missionnaire px-6 py-2 text-stone-950 hover:bg-missionnaire/90 {actionLabel} {actionFocus}"
 					>
 						{#if $isCurrent && $isPlaying}
 							<svg
@@ -646,12 +646,6 @@
 							<span>{$isCurrent ? $t('rediffDetail.resume') : $t('rediffusions.listen')}</span>
 						{/if}
 					</button>
-				</div>
-
-				<!-- Secondary actions: compact outlined icon+label buttons that size
-				     to their content and wrap to the next row as needed, so labels
-				     never break mid-word in narrow cells. -->
-				<div class="mt-3 flex flex-wrap gap-2">
 					<button
 						type="button"
 						onclick={downloadAudio}
@@ -662,7 +656,7 @@
 										loaded: formatDownloadedBytes(downloadLoaded)
 									})
 							: $t('rediffDetail.downloadAria')}
-						class="download-btn group relative overflow-hidden border-stone-300/70 text-stone-600 {secondaryAction}"
+						class="download-btn group relative min-w-0 overflow-hidden {secondaryAction}"
 						style={isDownloading && downloadPercent !== null
 							? `--progress: ${downloadPercent}%`
 							: ''}
@@ -728,14 +722,15 @@
 							</svg>
 							{$t('rediffDetail.download')}
 							{#if sizeFor(audioVersion)}
-								<span class="font-normal tracking-normal text-stone-400"
+								<span
+									class="hidden whitespace-nowrap text-xs font-normal text-stone-500 min-[370px]:inline"
 									>· {formatBytes(sizeFor(audioVersion))}</span
 								>
 							{/if}
 						{/if}
 					</button>
 
-					<div class="relative flex-1 sm:flex-none" bind:this={shareWrapEl}>
+					<div class="relative" bind:this={shareWrapEl}>
 						<button
 							type="button"
 							onclick={(e) => {
@@ -745,9 +740,9 @@
 							aria-haspopup="menu"
 							aria-expanded={isShareMenuOpen}
 							aria-label={$t('rediffDetail.shareAria')}
-							class="{secondaryAction} w-full sm:w-auto {isShareMenuOpen
-								? 'border-missionnaire/60 bg-missionnaire/5 text-missionnaire'
-								: 'border-stone-300/70 text-stone-600'}"
+							class="w-full {secondaryAction} {isShareMenuOpen
+								? 'border-missionnaire/65 bg-missionnaire/5'
+								: ''}"
 						>
 							<svg
 								width="13"
@@ -846,56 +841,71 @@
 							</div>
 						{/if}
 					</div>
-
-					{#if transcript}
-						<a
-							href={transcript.url}
-							target="_blank"
-							rel="noopener noreferrer"
-							class="border-stone-300/70 text-stone-600 {secondaryAction}"
-						>
-							<svg
-								width="13"
-								height="13"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="2"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-								aria-hidden="true"
-							>
-								<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-								<polyline points="14 2 14 8 20 8" />
-								<line x1="9" y1="13" x2="15" y2="13" />
-								<line x1="9" y1="17" x2="15" y2="17" />
-							</svg>
-							{$t('rediffDetail.transcriptPdf')}
-						</a>
-					{/if}
-
-					{#if youtubeUrl}
-						<a
-							href={youtubeUrl}
-							target="_blank"
-							rel="noopener noreferrer"
-							class="border-stone-300/70 text-stone-600 {secondaryAction}"
-						>
-							<svg
-								width="14"
-								height="14"
-								viewBox="0 0 24 24"
-								fill="currentColor"
-								aria-hidden="true"
-							>
-								<path
-									d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"
-								/>
-							</svg>
-							{$t('rediffDetail.watchOnYoutube')}
-						</a>
-					{/if}
 				</div>
+
+				{#if transcript || data.printPdfUrl}
+					<div class="mt-4 border-t border-stone-300/60 pt-3">
+						<h2 class="mb-2 {resourceLabel}">
+							{$t('rediffDetail.transcriptPdf')}
+						</h2>
+						<div class="flex flex-wrap gap-2">
+							{#if transcript}
+								<a
+									href={transcript.url}
+									target="_blank"
+									rel="noopener noreferrer"
+									class={secondaryAction}
+								>
+									<svg
+										width="13"
+										height="13"
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="2"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+										<polyline points="14 2 14 8 20 8" />
+										<line x1="9" y1="13" x2="15" y2="13" />
+										<line x1="9" y1="17" x2="15" y2="17" />
+									</svg>
+									{$t('publications.readPdf')}
+								</a>
+							{/if}
+
+							{#if data.printPdfUrl}
+								<a
+									href={data.printPdfUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+									class={secondaryAction}
+								>
+									<span aria-hidden="true"><Icon src={BsPrinter} size="14" /></span>
+									{$t('rediffDetail.printablePdf')}
+								</a>
+							{/if}
+						</div>
+					</div>
+				{/if}
+
+				{#if youtubeUrl}
+					<a
+						href={youtubeUrl}
+						target="_blank"
+						rel="noopener noreferrer"
+						class="mt-1 inline-flex min-h-11 items-center gap-2 text-stone-600 underline-offset-4 hover:text-stone-900 hover:underline {actionLabel} {actionFocus}"
+					>
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+							<path
+								d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"
+							/>
+						</svg>
+						{$t('rediffDetail.watchOnYoutube')}
+					</a>
+				{/if}
 
 				{#if downloadFailed}
 					<p class="mt-3 text-[11px] text-red-600 font-body">

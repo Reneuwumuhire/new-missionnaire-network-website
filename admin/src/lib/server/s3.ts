@@ -55,14 +55,21 @@ export function getS3Url(key: string): string {
 
 export async function generatePresignedUploadUrl(
 	key: string,
-	contentType: string
+	contentType: string,
+	contentLength?: number
 ): Promise<string> {
 	const command = new PutObjectCommand({
 		Bucket: process.env.AWS_S3_BUCKET,
 		Key: key,
-		ContentType: contentType
+		ContentType: contentType,
+		ContentLength: contentLength
 	});
-	return getSignedUrl(s3, command, { expiresIn: 900 }); // 15 minutes
+	return getSignedUrl(s3, command, {
+		expiresIn: 900,
+		...(contentLength !== undefined && {
+			signableHeaders: new Set(['content-type', 'content-length'])
+		})
+	});
 }
 
 export async function getObjectBytes(

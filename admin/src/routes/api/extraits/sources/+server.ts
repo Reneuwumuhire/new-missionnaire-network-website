@@ -45,7 +45,8 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 						title: 1,
 						started_at: 1,
 						source_video_id: 1,
-						transcript_pdf_id: 1
+						transcript_pdf_id: 1,
+						transcript_print_pdf_url: 1
 					}
 				}
 			)
@@ -81,6 +82,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 	const recordingSuggestions = await Promise.all(
 		recordings.map(async (recording) => {
 			const id = recording._id.toString();
+			const printPdfUrl = sourcePublicUrl(recording.transcript_print_pdf_url);
 			const transcript = await getTranscriptPdfForRecording({
 				transcript_pdf_id: recording.transcript_pdf_id as string | null | undefined,
 				source_video_id: recording.source_video_id as string | null | undefined,
@@ -102,7 +104,10 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 								}
 							]
 						: []),
-					...(transcript ? [{ kind: 'pdf', label: 'Lire le PDF', href: transcript.url }] : [])
+					...(transcript ? [{ kind: 'pdf', label: 'Lire le PDF', href: transcript.url }] : []),
+					...(printPdfUrl
+						? [{ kind: 'pdf-print', label: 'Ouvrir le PDF imprimable', href: printPdfUrl }]
+						: [])
 				]
 			};
 		})
