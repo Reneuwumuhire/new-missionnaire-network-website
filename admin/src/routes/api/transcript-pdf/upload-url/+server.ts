@@ -19,7 +19,8 @@ const uploadSchema = z.object({
 });
 
 export const POST: RequestHandler = async ({ request, cookies }) => {
-	const permissions = getPermissions(await verifyAdminSession(cookies));
+	const adminUser = await verifyAdminSession(cookies);
+	const permissions = getPermissions(adminUser);
 	const parsed = uploadSchema.safeParse(await request.json().catch(() => null));
 	if (!parsed.success) throw error(400, 'Fichier PDF invalide');
 	const { scope, filename, size } = parsed.data;
