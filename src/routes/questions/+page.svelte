@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { t, locale } from '../../i18n';
 	import { QUESTION_CATEGORY_LABEL_KEYS } from '$lib/questions/validation';
+	import JsonLd from '$lib/components/JsonLd.svelte';
 	import Pagination from '$lib/components/Pagination.svelte';
 	import type { Question } from '$lib/models/questions';
 	import { stripRichTextFormatting } from '$lib/questions/rich-text';
+	import { SITE_URL } from '$lib/seo';
 	// @ts-ignore - svelte-icons-pack ships loose icon typings in this project.
 	import Icon from 'svelte-icons-pack/Icon.svelte';
 	import IoArrowForward from 'svelte-icons-pack/io/IoArrowForward';
@@ -20,6 +22,21 @@
 
 	let questions = $derived((data.questions || []) as Question[]);
 	let totalPages = $derived(Math.max(1, Math.ceil((data.total || 0) / (data.limit || 12))));
+	const structuredData = $derived({
+		'@context': 'https://schema.org',
+		'@type': 'CollectionPage',
+		name: $t('questionsList.title'),
+		url: `${SITE_URL}${getPageHref(data.page)}`,
+		mainEntity: {
+			'@type': 'ItemList',
+			itemListElement: questions.map((question, index) => ({
+				'@type': 'ListItem',
+				position: index + 1,
+				name: question.title,
+				url: `${SITE_URL}/questions/${question.slug}`
+			}))
+		}
+	});
 
 	const sortOptions = $derived([
 		{ value: 'newest', label: $t('questionsList.newest') },
@@ -69,6 +86,10 @@
 
 <!-- Title/description/og:*/canonical come from `meta` in this route's
      load — the root layout renders the single canonical tag set ($lib/seo). -->
+
+{#if !data.loadError && questions.length > 0}
+	<JsonLd data={structuredData} />
+{/if}
 
 <div class="container mx-auto max-w-6xl px-4 py-10 md:px-8">
 	<section class="mb-8 flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
