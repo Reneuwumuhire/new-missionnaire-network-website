@@ -40,7 +40,8 @@
 			>
 				<span class="font-semibold not-italic text-missionnaire/60">«</span>{@render inline(
 					node.children
-				)}<span class="font-semibold not-italic text-missionnaire/60">»</span>{#if node.reference}<span
+				)}<span class="font-semibold not-italic text-missionnaire/60">»</span
+				>{#if node.reference}<span
 						class="ms-1.5 inline-block whitespace-nowrap rounded-full bg-missionnaire px-2 py-0.5 align-baseline text-[10px] font-bold not-italic uppercase tracking-wide text-white"
 						>{node.reference}</span
 					>{/if}
@@ -86,7 +87,9 @@
 				</div>
 			</aside>
 		{:else if block.type === 'quote'}
-			<blockquote class="my-2 border-l-4 border-missionnaire/50 bg-missionnaire-50/40 px-3 py-2 font-display text-lg italic leading-7 text-stone-800 whitespace-pre-line">
+			<blockquote
+				class="my-2 border-l-4 border-missionnaire/50 bg-missionnaire-50/40 px-3 py-2 font-display text-lg italic leading-7 text-stone-800 whitespace-pre-line"
+			>
 				{@render inline(block.children)}
 			</blockquote>
 		{:else if block.type === 'unorderedList'}
@@ -103,7 +106,7 @@
 			</ol>
 		{:else if block.type === 'heading'}
 			<p
-				class="mb-2 mt-5 font-display text-sm font-bold uppercase tracking-[0.14em] text-missionnaire first:mt-0"
+				class="mb-3 mt-6 break-words font-display text-2xl font-bold leading-tight tracking-normal text-stone-900 first:mt-0"
 			>
 				{@render inline(block.children)}
 			</p>
