@@ -3,8 +3,10 @@
 	import { QUESTION_CATEGORY_LABEL_KEYS, questionErrorKey } from '$lib/questions/validation';
 	import { enhance } from '$app/forms';
 	import Breadcrumbs from '$lib/components/+breadcrumbs.svelte';
+	import JsonLd from '$lib/components/JsonLd.svelte';
 	import FormattedQuestionText from '$lib/components/questions/FormattedQuestionText.svelte';
 	import QuestionReferenceCards from '$lib/components/questions/QuestionReferenceCards.svelte';
+	import { stripRichTextFormatting } from '$lib/questions/rich-text';
 	import type { ActionData, PageData } from './$types';
 	// @ts-ignore - svelte-icons-pack ships loose icon typings in this project.
 	import Icon from 'svelte-icons-pack/Icon.svelte';
@@ -27,6 +29,38 @@
 	let question = $derived(data.question);
 	let officialAnswer = $derived(data.officialAnswer);
 	let replies = $derived(data.replies || []);
+	const discussionReplies = $derived(replies.filter((reply) => reply._id !== officialAnswer?._id));
+	const structuredData = $derived({
+		'@context': 'https://schema.org',
+		'@type': 'QAPage',
+		url: data.meta.url,
+		mainEntity: {
+			'@type': 'Question',
+			name: question.title,
+			text: stripRichTextFormatting(question.body),
+			datePublished: question.createdAt,
+			author: { '@type': 'Person', name: question.authorDisplayName },
+			answerCount: officialAnswer ? 1 : 0,
+			acceptedAnswer: officialAnswer
+				? {
+						'@type': 'Answer',
+						text: stripRichTextFormatting(officialAnswer.body),
+						datePublished: officialAnswer.createdAt,
+						author: { '@type': 'Person', name: officialAnswer.authorDisplayName },
+						url: `${data.meta.url}#official-answer`
+					}
+				: undefined,
+			commentCount: discussionReplies.length,
+			comment: discussionReplies.length
+				? discussionReplies.map((reply) => ({
+						'@type': 'Comment',
+						text: reply.body,
+						datePublished: reply.createdAt,
+						author: { '@type': 'Person', name: reply.authorDisplayName }
+					}))
+				: undefined
+		}
+	});
 	let questionReferences = $derived(data.references.filter((reference) => !reference.replyId));
 	let answerReferences = $derived(data.references.filter((reference) => reference.replyId));
 	let isAdminUser = $derived(data.user?.role === 'superadmin' || data.user?.role === 'editor');
@@ -152,6 +186,8 @@
 <!-- Title/description/og:*/canonical come from `meta` in this route's
      load — the root layout renders the single canonical tag set ($lib/seo). -->
 
+<JsonLd data={structuredData} />
+
 <div class="container mx-auto max-w-5xl px-4 py-6 md:px-8 md:py-8">
 	<Breadcrumbs items={[{ label: 'Questions', href: '/questions' }, { label: question.title }]} />
 	<a
@@ -265,7 +301,10 @@
 			{/if}
 		</div>
 		{#if officialAnswer}
-			<div class="overflow-hidden border border-missionnaire/25 bg-white shadow-sm">
+			<div
+				id="official-answer"
+				class="overflow-hidden border border-missionnaire/25 bg-white shadow-sm"
+			>
 				<div class="border-l-4 border-missionnaire p-4 md:p-5">
 					<div class="mb-3 flex flex-wrap items-center gap-3">
 						<span
