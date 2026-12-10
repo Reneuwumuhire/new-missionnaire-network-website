@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { literalSearch, objectIdString, pageLimit, pageNumber } from '$lib/server/mongo-input';
+import { ewaldTranscriptPattern } from '$lib/utils/ewaldTranscript';
 import { ObjectId, type Db, type Filter } from 'mongodb';
 import { getDb } from '../../db/mongo';
 import { getReplayIdsForTranscripts } from './recordings';
+import { currentIndexedAssets, transcriptRecordingLookup } from './librarySearch';
 import type { PDF } from '../../core/model/pdf';
 
 export type SerializedTranscription = Omit<PDF, '_id' | 'videoId'> & {
@@ -35,14 +37,114 @@ const uniqueTranscripts = [
 	{ $replaceWith: '$document' }
 ];
 
+const unavailableTranscriptText = {
+	$or: [
+		{ $eq: [{ $ifNull: ['$published', true] }, false] },
+		{ $in: [{ $ifNull: ['$status', ''] }, ['draft', 'scheduled', 'archived', 'private']] },
+		{
+			$and: [
+				{ $ne: [{ $ifNull: ['$recordingId', null] }, null] },
+				{ $eq: [{ $size: '$owner' }, 0] }
+			]
+		}
+	]
+};
+
+const isEwaldFilename = {
+	$regexMatch: { input: '$filename', regex: ewaldTranscriptPattern, options: 'i' }
+};
+
+const ewaldPdfText = {
+	$cond: [
+		{
+			$and: [isEwaldFilename, { $not: [unavailableTranscriptText] }]
+		},
+		{
+			$filter: {
+				input: currentIndexedAssets(['$url']),
+				as: 'asset',
+				cond: { $gt: [{ $size: { $ifNull: ['$$asset.parts', []] } }, 0] }
+			}
+		},
+		[]
+	]
+};
+
+export async function getEwaldTranscriptPages(db: Db, id: ObjectId) {
+	const [transcript] = await db
+		.collection('pdfs')
+		.aggregate<{ pages: string[] }>([
+			{ $match: { _id: id, filename: { $type: 'string' } } },
+			...transcriptRecordingLookup,
+			{
+				$project: {
+					pages: {
+						$let: {
+							vars: { asset: { $first: ewaldPdfText } },
+							in: {
+								$map: {
+									input: { $slice: [{ $ifNull: ['$$asset.parts', []] }, 3] },
+									in: { $substrCP: [{ $ifNull: ['$$this.text', ''] }, 0, 4200] }
+								}
+							}
+						}
+					}
+				}
+			}
+		])
+		.toArray();
+	return transcript?.pages ?? [];
+}
+
+function asMongoDate(input: string) {
+	return { $convert: { input, to: 'date', onError: null, onNull: null } };
+}
+
+// The detail pages gained visible sermon metadata and excerpts in this release.
+const ewaldTranscriptPageRevision = new Date('2026-12-10T00:00:00Z');
+
 export async function getTranscriptionSitemapEntries(db: Db) {
 	return db
 		.collection('pdfs')
-		.aggregate<{ _id: ObjectId; updatedAt?: Date; uploadDate?: Date }>(
+		.aggregate<{ _id: ObjectId; lastmod: Date }>(
 			[
-				{ $match: { _id: { $type: 'objectId' }, url: { $type: 'string', $ne: '' } } },
+				{
+					$match: {
+						_id: { $type: 'objectId' },
+						filename: { $type: 'string' },
+						url: { $type: 'string', $ne: '' }
+					}
+				},
 				...uniqueTranscripts,
-				{ $project: { _id: 1, updatedAt: 1, uploadDate: 1 } }
+				...transcriptRecordingLookup,
+				{
+					$project: {
+						_id: 1,
+						lastmod: {
+							$max: [
+								{
+									$ifNull: [
+										{
+											$max: [
+												asMongoDate('$updatedAt'),
+												asMongoDate('$updated_at'),
+												asMongoDate('$uploadDate'),
+												asMongoDate('$publishedOn'),
+												{
+													$max: {
+														$map: { input: ewaldPdfText, in: asMongoDate('$$this.indexed_at') }
+													}
+												}
+											]
+										},
+										{ $toDate: '$_id' }
+									]
+								},
+								{ $cond: [isEwaldFilename, ewaldTranscriptPageRevision, null] }
+							]
+						}
+					}
+				}
 			],
 			{ collation: { locale: 'fr', numericOrdering: true } }
 		)

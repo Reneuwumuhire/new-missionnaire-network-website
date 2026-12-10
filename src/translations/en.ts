@@ -482,6 +482,9 @@ const en: Record<keyof typeof fr, string> = {
 	'transcriptions.watchOnYoutube': 'Watch the video on YouTube',
 	'transcriptions.downloadPdf': 'Download the PDF',
 	'transcriptions.fileSize': 'File size',
+	'transcriptions.sermonDate': 'Original sermon date',
+	'transcriptions.scriptureReferences': 'Bible references',
+	'transcriptions.excerpt': 'Transcript excerpt',
 	'transcriptions.previewHeading': 'Document preview',
 	'transcriptions.previewBlocked':
 		'For security reasons, your browser may block the document preview. You can:',

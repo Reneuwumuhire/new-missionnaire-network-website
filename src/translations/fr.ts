@@ -486,6 +486,9 @@ export default {
 	'transcriptions.watchOnYoutube': 'Voir la vidéo sur YouTube',
 	'transcriptions.downloadPdf': 'Télécharger le PDF',
 	'transcriptions.fileSize': 'Taille du fichier',
+	'transcriptions.sermonDate': 'Date de la prédication',
+	'transcriptions.scriptureReferences': 'Références bibliques',
+	'transcriptions.excerpt': 'Extrait de la transcription',
 	'transcriptions.previewHeading': 'Visualisation du document',
 	'transcriptions.previewBlocked':
 		'Pour des raisons de sécurité, la prévisualisation du document peut être bloquée par votre navigateur. Vous pouvez :',

@@ -44,14 +44,18 @@ const language = (field: unknown) => ({
 
 // Read extracted text only while its URL still matches a current attachment.
 // Replacing/hiding a file immediately invalidates old text without waiting for re-indexing.
-function indexedParts(urls: unknown, f: LibraryFilters, reader = false) {
-	const assets = {
+export function currentIndexedAssets(urls: unknown) {
+	return {
 		$filter: {
 			input: fallback('$library_search', []),
 			as: 'asset',
 			cond: { $and: [{ $in: ['$$asset.url', urls] }, present('$$asset.url')] }
 		}
 	};
+}
+
+function indexedParts(urls: unknown, f: LibraryFilters, reader = false) {
+	const assets = currentIndexedAssets(urls);
 	if (reader)
 		return {
 			$reduce: {
@@ -114,6 +118,25 @@ export function libraryPhraseCandidate(query: string) {
 	for (let i = words.length - 2; i >= 0; i--) prefix = `${words[i]}(?:[^\\p{L}\\p{N}]+${prefix})?`;
 	return `(?:${passagePattern(anchor)})|(?:${prefix})[^\\p{L}\\p{N}]*$`;
 }
+
+export const transcriptRecordingLookup: Document[] = [
+	{
+		$set: {
+			recordingObjectId: {
+				$convert: { input: '$recordingId', to: 'objectId', onError: null, onNull: null }
+			}
+		}
+	},
+	{
+		$lookup: {
+			from: 'recordings',
+			localField: 'recordingObjectId',
+			foreignField: '_id',
+			pipeline: [{ $match: { published: true, status: 'ready' } }, { $project: { _id: 1 } }],
+			as: 'owner'
+		}
+	}
+];
 
 export function librarySourcePipeline(
 	type: LibraryType,
@@ -354,33 +377,15 @@ export function librarySourcePipeline(
 		});
 	} else if (type === 'transcriptions') {
 		// PDFs linked to a recording inherit its publication boundary.
-		stages.push(
-			{
-				$set: {
-					recordingObjectId: {
-						$convert: { input: '$recordingId', to: 'objectId', onError: null, onNull: null }
-					}
-				}
-			},
-			{
-				$lookup: {
-					from: 'recordings',
-					localField: 'recordingObjectId',
-					foreignField: '_id',
-					pipeline: [{ $match: { published: true, status: 'ready' } }, { $project: { _id: 1 } }],
-					as: 'owner'
-				}
-			},
-			{
-				$match: {
-					$or: [
-						{ recordingId: { $exists: false } },
-						{ recordingId: null },
-						{ 'owner.0': { $exists: true } }
-					]
-				}
+		stages.push(...transcriptRecordingLookup, {
+			$match: {
+				$or: [
+					{ recordingId: { $exists: false } },
+					{ recordingId: null },
+					{ 'owner.0': { $exists: true } }
+				]
 			}
-		);
+		});
 		Object.assign(fields, {
 			title: fallback('$filename'),
 			date: '$publishedOn',
