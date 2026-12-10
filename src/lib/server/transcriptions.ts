@@ -1,8 +1,18 @@
 import { z } from 'zod';
-import { literalSearch, objectIdString, pageLimit, pageNumber } from '$lib/server/mongo-input';
+import {
+	literalSearch,
+	literalSearchTerms,
+	objectIdString,
+	pageLimit,
+	pageNumber,
+	searchText
+} from '$lib/server/mongo-input';
+import { ewaldTranscriptPattern } from '$lib/utils/ewaldTranscript';
+import { searchSnippet } from '$lib/utils/librarySearch';
 import { ObjectId, type Db, type Filter } from 'mongodb';
 import { getDb } from '../../db/mongo';
 import { getReplayIdsForTranscripts } from './recordings';
+import { currentIndexedAssets, indexedParts, transcriptRecordingLookup } from './librarySearch';
 import type { PDF } from '../../core/model/pdf';
 
 export type SerializedTranscription = Omit<PDF, '_id' | 'videoId'> & {
@@ -10,6 +20,7 @@ export type SerializedTranscription = Omit<PDF, '_id' | 'videoId'> & {
 	videoId?: string;
 	videoDisplayId?: string;
 	replayId?: string;
+	snippet?: ReturnType<typeof searchSnippet>;
 };
 
 const YEARS_TTL_MS = 5 * 60_000;
@@ -35,14 +46,114 @@ const uniqueTranscripts = [
 	{ $replaceWith: '$document' }
 ];
 
+const unavailableTranscriptText = {
+	$or: [
+		{ $eq: [{ $ifNull: ['$published', true] }, false] },
+		{ $in: [{ $ifNull: ['$status', ''] }, ['draft', 'scheduled', 'archived', 'private']] },
+		{
+			$and: [
+				{ $ne: [{ $ifNull: ['$recordingId', null] }, null] },
+				{ $eq: [{ $size: '$owner' }, 0] }
+			]
+		}
+	]
+};
+
+const isEwaldFilename = {
+	$regexMatch: { input: '$filename', regex: ewaldTranscriptPattern, options: 'i' }
+};
+
+const ewaldPdfText = {
+	$cond: [
+		{
+			$and: [isEwaldFilename, { $not: [unavailableTranscriptText] }]
+		},
+		{
+			$filter: {
+				input: currentIndexedAssets(['$url']),
+				as: 'asset',
+				cond: { $gt: [{ $size: { $ifNull: ['$$asset.parts', []] } }, 0] }
+			}
+		},
+		[]
+	]
+};
+
+export async function getEwaldTranscriptPages(db: Db, id: ObjectId) {
+	const [transcript] = await db
+		.collection('pdfs')
+		.aggregate<{ pages: string[] }>([
+			{ $match: { _id: id, filename: { $type: 'string' } } },
+			...transcriptRecordingLookup,
+			{
+				$project: {
+					pages: {
+						$let: {
+							vars: { asset: { $first: ewaldPdfText } },
+							in: {
+								$map: {
+									input: { $slice: [{ $ifNull: ['$$asset.parts', []] }, 3] },
+									in: { $substrCP: [{ $ifNull: ['$$this.text', ''] }, 0, 4200] }
+								}
+							}
+						}
+					}
+				}
+			}
+		])
+		.toArray();
+	return transcript?.pages ?? [];
+}
+
+function asMongoDate(input: string) {
+	return { $convert: { input, to: 'date', onError: null, onNull: null } };
+}
+
+// The detail pages gained visible sermon metadata and excerpts in this release.
+const ewaldTranscriptPageRevision = new Date('2026-12-10T00:00:00Z');
+
 export async function getTranscriptionSitemapEntries(db: Db) {
 	return db
 		.collection('pdfs')
-		.aggregate<{ _id: ObjectId; updatedAt?: Date; uploadDate?: Date }>(
+		.aggregate<{ _id: ObjectId; lastmod: Date }>(
 			[
-				{ $match: { _id: { $type: 'objectId' }, url: { $type: 'string', $ne: '' } } },
+				{
+					$match: {
+						_id: { $type: 'objectId' },
+						filename: { $type: 'string' },
+						url: { $type: 'string', $ne: '' }
+					}
+				},
 				...uniqueTranscripts,
-				{ $project: { _id: 1, updatedAt: 1, uploadDate: 1 } }
+				...transcriptRecordingLookup,
+				{
+					$project: {
+						_id: 1,
+						lastmod: {
+							$max: [
+								{
+									$ifNull: [
+										{
+											$max: [
+												asMongoDate('$updatedAt'),
+												asMongoDate('$updated_at'),
+												asMongoDate('$uploadDate'),
+												asMongoDate('$publishedOn'),
+												{
+													$max: {
+														$map: { input: ewaldPdfText, in: asMongoDate('$$this.indexed_at') }
+													}
+												}
+											]
+										},
+										{ $toDate: '$_id' }
+									]
+								},
+								{ $cond: [isEwaldFilename, ewaldTranscriptPageRevision, null] }
+							]
+						}
+					}
+				}
 			],
 			{ collation: { locale: 'fr', numericOrdering: true } }
 		)
@@ -90,9 +201,10 @@ export async function queryTranscriptions(options: {
 	limit?: number;
 	sort?: 'asc' | 'desc';
 	year?: string | null;
-	search?: string | null;
+	search?: string | string[] | null;
+	filenameOrText?: string;
 }): Promise<{ documents: SerializedTranscription[]; total: number }> {
-	const { page, limit, sort, year, search } = z
+	const { page, limit, sort, year, search, filenameOrText } = z
 		.object({
 			page: pageNumber.default(1),
 			limit: pageLimit.default(12),
@@ -101,7 +213,8 @@ export async function queryTranscriptions(options: {
 				.string()
 				.regex(/^\d{4}$/)
 				.nullish(),
-			search: literalSearch.nullish()
+			search: literalSearchTerms.nullish(),
+			filenameOrText: searchText.optional()
 		})
 		.parse(options);
 
@@ -110,8 +223,8 @@ export async function queryTranscriptions(options: {
 	const collection = db.collection<PDF>('pdfs');
 
 	const query: Filter<PDF> = {};
-	if (search) {
-		query['filename'] = { $regex: search, $options: 'i' };
+	if (search?.length) {
+		query.$and = search.map((pattern) => ({ filename: { $regex: pattern, $options: 'i' } }));
 	}
 	if (year) {
 		const y = Number.parseInt(year);
@@ -125,13 +238,45 @@ export async function queryTranscriptions(options: {
 
 	const direction = sort === 'desc' ? -1 : 1;
 	const order = { publishedOn: direction, filename: direction, _id: direction };
+	const passageSearch = filenameOrText
+		? [
+				...transcriptRecordingLookup,
+				{
+					$set: {
+						matchingPassageText: {
+							$cond: [
+								unavailableTranscriptText,
+								null,
+								{
+									$first: {
+										$map: {
+											input: indexedParts(['$url'], { q: filenameOrText, match: 'phrase' }),
+											in: '$$this.text'
+										}
+									}
+								}
+							]
+						}
+					}
+				},
+				{
+					$match: {
+						$or: [
+							{ filename: { $regex: literalSearch.parse(filenameOrText), $options: 'i' } },
+							{ matchingPassageText: { $type: 'string' } }
+						]
+					}
+				}
+			]
+		: [];
 	const [result] = await collection
 		.aggregate<{
-			documents: Array<PDF & { recordingId?: ObjectId | string }>;
+			documents: Array<PDF & { recordingId?: ObjectId | string; matchingPassageText?: string }>;
 			count: Array<{ total: number }>;
 		}>(
 			[
 				{ $match: query },
+				...passageSearch,
 				{
 					$project: {
 						filename: 1,
@@ -141,7 +286,8 @@ export async function queryTranscriptions(options: {
 						publishedOn: 1,
 						uploadDate: 1,
 						videoId: 1,
-						recordingId: 1
+						recordingId: 1,
+						...(filenameOrText ? { matchingPassageText: 1 } : {})
 					}
 				},
 				...uniqueTranscripts,
@@ -187,11 +333,16 @@ export async function queryTranscriptions(options: {
 		}))
 	);
 
-	const serialized: SerializedTranscription[] = documents.map((doc) => {
+	const serialized: SerializedTranscription[] = documents.map(({ matchingPassageText, ...doc }) => {
 		const idStr = String(doc._id);
 		const videoIdStr = doc.videoId ? String(doc.videoId) : undefined;
+		const snippet =
+			matchingPassageText && filenameOrText
+				? searchSnippet(matchingPassageText, filenameOrText)
+				: undefined;
 		return {
 			...doc,
+			...(snippet?.match ? { snippet } : {}),
 			_id: idStr,
 			videoId: videoIdStr,
 			videoDisplayId: videoIdStr ? videoMap.get(videoIdStr) : undefined,

@@ -356,6 +356,7 @@ export default {
 	// ── Sermons list page ───────────────────────────────────────
 	'predications.headerKicker': 'Toutes les prédications',
 	'predications.branhamCatalog': 'Prédications de William Branham',
+	'predications.retransmissions': 'Retransmissions',
 	'predications.searchPlaceholder': 'Rechercher par titre, année, prédicateur...',
 	'predications.clearSearch': 'Effacer la recherche',
 	'predications.filters': 'Filtres',
@@ -486,6 +487,9 @@ export default {
 	'transcriptions.watchOnYoutube': 'Voir la vidéo sur YouTube',
 	'transcriptions.downloadPdf': 'Télécharger le PDF',
 	'transcriptions.fileSize': 'Taille du fichier',
+	'transcriptions.sermonDate': 'Date de la prédication',
+	'transcriptions.scriptureReferences': 'Références bibliques',
+	'transcriptions.excerpt': 'Extrait de la transcription',
 	'transcriptions.previewHeading': 'Visualisation du document',
 	'transcriptions.previewBlocked':
 		'Pour des raisons de sécurité, la prévisualisation du document peut être bloquée par votre navigateur. Vous pouvez :',
@@ -737,6 +741,11 @@ export default {
 	'ewald.kicker': 'Missionnaire international',
 	'ewald.resources': "Ressources d'Ewald Frank",
 	'ewald.sermons': 'Prédications d’Ewald Frank',
+	'ewald.loadMoreVideos': 'Afficher plus de vidéos',
+	'ewald.searchPlaceholder': 'Rechercher dans les vidéos et transcriptions…',
+	'ewald.loadMoreTranscripts': 'Afficher plus de transcriptions',
+	'ewald.loadingMore': 'Chargement…',
+	'ewald.loadMoreFailed': 'Impossible de charger la suite. Veuillez réessayer.',
 	'ewald.sermonsIntro':
 		'Retrouvez les prédications d’Ewald Frank à Krefeld en vidéo et en transcription PDF, ainsi que ses livres, brochures et lettres circulaires.',
 	'ewald.books': 'Livres et lettres d’Ewald Frank',

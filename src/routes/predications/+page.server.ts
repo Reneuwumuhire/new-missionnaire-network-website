@@ -23,15 +23,16 @@ function sermonSortToRecordingSort(sort: string): { field: string; order: 'asc' 
 }
 
 export const load: PageServerLoad = async ({ fetch, url, isDataRequest }) => {
-	if (url.searchParams.get('author')?.trim().toLowerCase() === 'ewald frank') {
+	const requestedAuthor = url.searchParams.get('author');
+	if (requestedAuthor?.trim().toLowerCase() === 'ewald frank') {
 		redirect(301, '/ewald-frank/predications');
 	}
 
-	const author =
-		url.searchParams.get('author') === RETRANSMISSIONS_FILTER
-			? RETRANSMISSIONS_FILTER
-			: BRANHAM_AUTHOR;
-	const isRetransmissions = author === RETRANSMISSIONS_FILTER;
+	// Legacy language links target the Branham catalog.
+	const isRetransmissions =
+		requestedAuthor === RETRANSMISSIONS_FILTER ||
+		(!requestedAuthor && !url.searchParams.has('language'));
+	const author = isRetransmissions ? RETRANSMISSIONS_FILTER : BRANHAM_AUTHOR;
 	const search = url.searchParams.get('search') || '';
 	const alpha = url.searchParams.get('alpha') || '';
 	const year = url.searchParams.get('year') || '';
@@ -46,6 +47,7 @@ export const load: PageServerLoad = async ({ fetch, url, isDataRequest }) => {
 
 	const baseShape = {
 		author,
+		filterType: (isRetransmissions ? 'retransmission' : 'sermon') as 'sermon' | 'retransmission',
 		search,
 		alpha,
 		year,
@@ -55,20 +57,24 @@ export const load: PageServerLoad = async ({ fetch, url, isDataRequest }) => {
 		page: parsedPage,
 		limit: parsedLimit,
 		// Rendered by the root layout as the single og:*/twitter:* tag set.
-		meta: pageMeta(isRetransmissions ? '/predications?author=Retransmissions' : '/predications', {
-			title: isRetransmissions
-				? 'Retransmissions des cultes et prédications | Missionnaire Network'
-				: 'Prédications de William Branham – Audio et PDF | Missionnaire Network',
-			description: isRetransmissions
-				? 'Retrouvez les enregistrements et retransmissions des cultes et prédications.'
-				: 'Écoutez les prédications de William Marrion Branham et consultez leurs transcriptions PDF. Retrouvez un sermon par titre, date ou langue.'
-		})
+		meta: pageMeta(
+			isRetransmissions
+				? '/predications'
+				: `/predications?author=${encodeURIComponent(BRANHAM_AUTHOR)}`,
+			{
+				title: isRetransmissions
+					? 'Retransmissions des cultes et prédications | Missionnaire Network'
+					: 'Prédications de William Branham – Audio et PDF | Missionnaire Network',
+				description: isRetransmissions
+					? 'Retrouvez les enregistrements et retransmissions des cultes et prédications.'
+					: 'Écoutez les prédications de William Marrion Branham et consultez leurs transcriptions PDF. Retrouvez un sermon par titre, date ou langue.'
+			}
+		)
 	};
 
 	if (isDataRequest) {
 		return {
 			...baseShape,
-			filterType: 'sermon' as 'sermon' | 'retransmission',
 			sermons: [] as Sermon[],
 			recordings: [] as PublishedRecording[],
 			recordingsTotal: 0,
@@ -148,7 +154,6 @@ export const load: PageServerLoad = async ({ fetch, url, isDataRequest }) => {
 
 	return {
 		...baseShape,
-		filterType: (isRetransmissions ? 'retransmission' : 'sermon') as 'sermon' | 'retransmission',
 		sermons,
 		recordings,
 		recordingsTotal,

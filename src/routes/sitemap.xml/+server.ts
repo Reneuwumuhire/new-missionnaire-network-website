@@ -126,7 +126,7 @@ export async function GET() {
 		'/ewald-frank',
 		'/ewald-frank/predications',
 		'/predications',
-		'/predications?author=Retransmissions',
+		'/predications?author=William%20Marrion%20Branham',
 		'/musique',
 		'/musique/instrumental',
 		'/musique/videos',
@@ -150,10 +150,7 @@ export async function GET() {
 		);
 	}
 	for (const transcript of transcripts) {
-		entries.set(
-			`/transcriptions/${transcript._id}`,
-			pickLastmod(transcript, ['updatedAt', 'uploadDate'])
-		);
+		entries.set(`/transcriptions/${transcript._id}`, formatLastmod(transcript.lastmod));
 	}
 	for (const book of books) {
 		entries.set(`/literature/${book._id}`, pickLastmod(book, ['updatedAt', 'updated_at']));
