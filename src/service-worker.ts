@@ -6,6 +6,13 @@
 import { version } from '$app/env';
 import { assets, immutable } from '$app/manifest';
 import { pushNotificationContent } from '$lib/push-notification-content';
+import {
+	AUDIO_CACHE_NAME,
+	validCachedAudio,
+	cacheableAudioLength,
+	sliceCachedToRange,
+	copyResponseHeaders
+} from '$lib/utils/audioCachePolicy';
 
 const sw = self as unknown as ServiceWorkerGlobalScope;
 
@@ -18,14 +25,7 @@ const APP_SHELL_CACHE = `app-shell-${version}`;
 // ── Audio cache (version-independent, NEW name kept stable) ───────
 // Stable cache for audio files so cached tracks survive deploys —
 // users don't lose their offline music every time the app updates.
-const AUDIO_CACHE_NAME = 'audio-cache-v1';
 const AUDIO_EXTENSIONS = ['.mp3', '.ogg', '.wav', '.flac', '.aac', '.m4a'];
-
-// Hard ceiling on what we'll write to the audio cache. Sermons run
-// 30–120 MB; music tracks are 3–7 MB. Anything bigger than this is
-// almost certainly long-form content that would drain device storage
-// quickly, so we serve it directly from the network without caching.
-const MAX_AUDIO_CACHE_BYTES = 25 * 1024 * 1024;
 
 // Pages whose audio playback should never populate the cache. Matches
 // /predications and /predications/[slug] — sermons originate there.
@@ -83,15 +83,16 @@ const CACHE_FIRST_ASSET_PATHS = new Set(
 sw.addEventListener('install', (event) => {
 	event.waitUntil(
 		(async () => {
-			const cache = await caches.open(APP_SHELL_CACHE);
+			const cache = await caches.open(APP_SHELL_CACHE).catch(() => null);
 			// Cache one asset at a time. iOS runs the service worker beside
 			// the page in a memory-constrained WebKit process, so a burst of
 			// simultaneous fetch + CacheStorage writes can crash the launch.
 			// Individual failures stay best-effort and don't abort install.
-			for (const asset of APP_SHELL_ASSETS) {
+			for (const asset of cache ? APP_SHELL_ASSETS : []) {
 				try {
-					const response = await fetch(asset);
-					if (response.ok) await cache.put(asset, response);
+					const response = await fetch(asset, { cache: 'reload' });
+					if (response.ok && !/no-store|private/i.test(response.headers.get('cache-control') ?? ''))
+						await cache?.put(asset, response);
 				} catch {
 					/* skip individual failures — best-effort pre-cache */
 				}
@@ -111,21 +112,32 @@ sw.addEventListener('install', (event) => {
 });
 
 // ── Activate ──────────────────────────────────────────────────────
-// Delete every cache that doesn't match the current version, with the
-// audio + thumbnail caches whitelisted (they're versioned independently
-// of the app shell).
+// Delete previous versions of the app shell; preserve unrelated caches
+// and migrate the independently versioned audio library in place.
 sw.addEventListener('activate', (event) => {
 	event.waitUntil(
 		(async () => {
-			const keys = await caches.keys();
+			const keys = await caches.keys().catch(() => []);
 			await Promise.all(
 				keys.map((key) => {
 					if (key === APP_SHELL_CACHE) return undefined;
 					if (key === AUDIO_CACHE_NAME) return undefined;
 					if (key === YT_THUMB_CACHE) return undefined;
-					return caches.delete(key);
+					if (key.startsWith('app-shell-')) return caches.delete(key).catch(() => {});
+					return undefined;
 				})
 			);
+			// Migrate in place: discard invalid legacy entries without deleting
+			// the listener's entire offline library.
+			try {
+				const audio = await caches.open(AUDIO_CACHE_NAME);
+				for (const key of await audio.keys()) {
+					const cached = await audio.match(key);
+					if (!cached || !validCachedAudio(cached)) await audio.delete(key);
+				}
+			} catch {
+				// Storage is optional, including during upgrades.
+			}
 			await sw.clients.claim();
 
 			// Tell every controlled client which version is now active.
@@ -288,7 +300,7 @@ sw.addEventListener('notificationclick', (event) => {
 //   1. Audio  → AUDIO_CACHE_NAME, cache-first with Range slicing
 //   2. Data   → /api/* — network-only (never cached, always fresh)
 //   3. Shell  → APP_SHELL_CACHE — cache-first for build/static assets,
-//              stale-while-revalidate for navigations, network-first
+//              network-first for navigations, network-first
 //              with cache fallback for everything else same-origin
 // Cross-origin everything else (except YouTube thumbs) is left alone.
 
@@ -299,7 +311,10 @@ sw.addEventListener('fetch', (event) => {
 
 	// Lane 2: Data / API — never cache, always hit the network.
 	// Crawler files also shouldn't be cached.
-	if (url.pathname.startsWith('/api/')) return;
+	if (url.pathname.startsWith('/api/') || url.pathname.endsWith('/__data.json')) return;
+	// Live playlists and segments must always come from the live origin.
+	if (url.pathname.startsWith('/hls/') || url.pathname.endsWith('.m3u8')) return;
+	if (event.request.cache === 'no-store') return;
 	// Search snippets follow current publication state, never a cached page.
 	if (url.pathname === '/recherche' || url.pathname.startsWith('/recherche/')) return;
 	if (url.pathname.startsWith('/lecture/')) return;
@@ -307,7 +322,13 @@ sw.addEventListener('fetch', (event) => {
 
 	// Lane 1: Audio — cache-first with Range support. Lives in its own
 	// versioned cache so deploys don't wipe the listener's library.
-	if (isAudioRequest(url)) {
+	if (isAudioRequest(url) || event.request.destination === 'audio') {
+		// Live/extensionless streams must never be stored as finite files.
+		if (
+			!isAudioRequest(url) ||
+			(url.origin !== sw.location.origin && event.request.mode === 'no-cors')
+		)
+			return;
 		event.respondWith(handleAudioFetch(event));
 		return;
 	}
@@ -323,7 +344,7 @@ sw.addEventListener('fetch', (event) => {
 	if (url.origin !== sw.location.origin) return;
 
 	// Lane 3: App shell.
-	event.respondWith(handleAppShellFetch(event.request, url));
+	event.respondWith(handleAppShellFetch(event, url));
 });
 
 async function handleThumbnailFetch(request: Request): Promise<Response> {
@@ -339,79 +360,45 @@ async function handleThumbnailFetch(request: Request): Promise<Response> {
 	}
 }
 
-async function handleAppShellFetch(request: Request, url: URL): Promise<Response> {
-	const cache = await caches.open(APP_SHELL_CACHE);
+async function handleAppShellFetch(event: FetchEvent, url: URL): Promise<Response> {
+	const request = event.request;
+	// Storage can be unavailable (quota, private browsing, WebKit eviction).
+	// In that case the site must behave like a normal network-only website.
+	const cache = await caches.open(APP_SHELL_CACHE).catch(() => null);
+	if (!cache) return fetch(request);
+	const match = (key: Request | string) => cache.match(key).catch(() => undefined);
+	const remember = (response: Response) => {
+		if (
+			response.status === 200 &&
+			!/no-store|private/i.test(response.headers.get('cache-control') ?? '')
+		) {
+			event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
+		}
+	};
 
-	// Build artefacts and static files from SvelteKit's manifest: cache-first.
-	if (CACHE_FIRST_ASSET_PATHS.has(url.pathname)) {
-		const cached = await cache.match(request);
+	// Only immutable build chunks and static assets are cache-first.
+	if (request.mode !== 'navigate' && CACHE_FIRST_ASSET_PATHS.has(url.pathname)) {
+		const cached = await match(request);
 		if (cached) return cached;
 		try {
 			const response = await fetch(request);
-			if (response.status === 200) cache.put(request, response.clone());
+			remember(response);
 			return response;
 		} catch {
-			// One last try in case the same asset got cached under a
-			// different request (e.g. with/without trailing slash).
-			const fallback = await cache.match(url.pathname);
-			if (fallback) return fallback;
-			return offlineResponse(cache);
+			return (await match(url.pathname)) ?? new Response('', { status: 504 });
 		}
 	}
 
-	// Navigation requests (HTML pages): stale-while-revalidate so the
-	// installed app paints instantly from cache on launch instead of
-	// waiting on a slow network. The cache is refreshed in the
-	// background so the next visit sees fresh content.
-	if (request.mode === 'navigate') {
-		const cacheControl = request.headers.get('cache-control') || '';
-		const wantsFreshHtml = request.cache === 'reload' || cacheControl.includes('no-cache');
-
-		if (wantsFreshHtml) {
-			try {
-				const response = await fetch(request);
-				if (response.status === 200) {
-					cache.put(request, response.clone());
-				}
-				return response;
-			} catch {
-				const cached = await cache.match(request);
-				if (cached) return cached;
-				return offlineResponse(cache);
-			}
-		}
-
-		const cached = await cache.match(request);
-		const networkFetch = fetch(request)
-			.then((response) => {
-				if (response.status === 200) {
-					cache.put(request, response.clone());
-				}
-				return response;
-			})
-			.catch(() => null);
-
-		if (cached) {
-			void networkFetch;
-			return cached;
-		}
-
-		const fresh = await networkFetch;
-		if (fresh) return fresh;
-
-		return offlineResponse(cache);
-	}
-
-	// Subresources (CSS chunks fetched at runtime, dynamic imports,
-	// images that aren't in `files`): network-first, fall back to cache.
+	// Network first: cached pages must not hide a new deployment, live
+	// status or updated media URL. Fall back only when the network fails.
 	try {
-		const response = await fetch(request);
-		if (response.status === 200) cache.put(request, response.clone());
+		const response = await fetch(request, request.mode === 'navigate' ? { cache: 'no-cache' } : {});
+		remember(response);
 		return response;
 	} catch {
-		const cached = await cache.match(request);
+		const cached = await match(request);
 		if (cached) return cached;
-		return new Response('', { status: 504 });
+		return request.mode === 'navigate' ? offlineResponse(cache) : new Response('', { status: 504 });
 	}
 }
 
@@ -439,201 +426,51 @@ function buildAudioCacheKey(request: Request): Request {
 
 async function handleAudioFetch(event: FetchEvent): Promise<Response> {
 	const request = event.request;
-	const cache = await caches.open(AUDIO_CACHE_NAME);
 	const cacheKey = buildAudioCacheKey(request);
 	const rangeHeader = request.headers.get('range');
-
-	// Cache hit — serve from disk. Slice if the audio element asked for
-	// a Range so seeking after caching still produces 206 Partial Content
-	// (the only thing that lets the browser scrub freely on iOS Safari).
-	const cached = await cache.match(cacheKey);
-	if (cached) {
-		if (rangeHeader) {
-			try {
-				return await sliceCachedToRange(cached, rangeHeader);
-			} catch {
-				// Slicing failed (corrupt cache entry?) — fall through to network.
+	const cache = await caches.open(AUDIO_CACHE_NAME).catch(() => null);
+	if (cache) {
+		try {
+			const cached = await cache.match(cacheKey);
+			if (cached) {
+				if (validCachedAudio(cached)) {
+					if (!rangeHeader) return cached;
+					const partial = await sliceCachedToRange(cached, rangeHeader);
+					if (partial) return partial;
+				} else {
+					await cache.delete(cacheKey);
+				}
 			}
-		} else {
-			return cached.clone();
+		} catch {
+			// An unreadable cached body should not block playback.
+			await cache.delete(cacheKey).catch(() => {});
 		}
 	}
 
-	// Cache miss — pass the ORIGINAL request through to the network so
-	// the audio element receives the same streaming response it would
-	// without the SW (no buffering, no first-byte penalty). The body is
-	// teed via `response.clone()` and inspected in the background; if
-	// the response covers the full file (the common "Range: bytes=0-"
-	// reply that S3 returns as 206 with the entire file), we promote
-	// it to a 200 and write it to cache. If it's a partial response
-	// (a seek mid-file), we kick off a background full-file fetch.
+	// Bypass the HTTP cache as well on a cache miss/recovery. Preserve the
+	// original URL, credentials and Range header (signed URLs must stay intact).
 	let response: Response;
 	try {
-		response = await fetch(request);
+		response = await fetch(request, { cache: 'reload' });
 	} catch {
 		return new Response('Offline', { status: 503, statusText: 'Offline' });
 	}
-
-	if (response.status !== 200 && response.status !== 206) {
-		// 4xx/5xx — surface the failure to the audio element directly.
-		return response;
+	const length = cacheableAudioLength(response);
+	if (cache && length !== null && !isFromNoCachePage(request)) {
+		event.waitUntil(captureAudio(cache, cacheKey, response.clone(), length));
 	}
-
-	// Skip the cache write for audio originating on the predications
-	// pages — sermons are 30–120 MB and would fill device storage
-	// quickly. Cache HITS still serve from disk if a previously-stored
-	// entry exists; we just stop adding new ones from this lane.
-	if (isFromNoCachePage(request)) {
-		return response;
-	}
-
-	const responseForCache = response.clone();
-	// Extend the SW's lifetime until the cache write settles; without
-	// `waitUntil` the worker may be killed before the body finishes
-	// buffering into the cache.
-	event.waitUntil(capturePassthroughForCache(cache, cacheKey, responseForCache));
-
 	return response;
 }
 
-/** Inspects a passed-through network response and writes it to cache
- *  when it represents the complete file. Bandwidth-conscious:
- *  - 200 OK → stored directly (no extra fetch).
- *  - 206 covering bytes 0..total-1 → converted to 200 and stored
- *    (this is what S3 returns for the browser's initial "bytes=0-"
- *    probe, so the FIRST play warms the cache for free).
- *  - 206 partial (seek/probe) → schedules ONE background full-file
- *    fetch so the next play is served from cache. */
-async function capturePassthroughForCache(
-	cache: Cache,
-	cacheKey: Request,
-	response: Response
-): Promise<void> {
+/** Store only verified, bounded complete bodies. Never start a second full
+ * download to satisfy a partial seek; that competes with current playback. */
+async function captureAudio(cache: Cache, key: Request, response: Response, length: number) {
 	try {
-		if (response.status === 200) {
-			// Skip oversized 200s (large podcast/sermon files) — content-length
-			// is the cheapest possible discriminator and avoids buffering a
-			// 100 MB blob into memory just to discover we shouldn't store it.
-			if (exceedsMaxCacheSize(response.headers.get('content-length'))) return;
-			await cache.put(cacheKey, response);
-			return;
-		}
-
-		if (response.status !== 206) return;
-
-		const contentRange = response.headers.get('content-range');
-		const match = contentRange ? /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec(contentRange.trim()) : null;
-		if (!match) return;
-
-		const start = Number.parseInt(match[1], 10);
-		const end = Number.parseInt(match[2], 10);
-		const total = Number.parseInt(match[3], 10);
-
-		if (start === 0 && end === total - 1) {
-			// Full file delivered as 206. Bail before buffering if the total
-			// size is over the cap — same reasoning as the 200 branch.
-			if (Number.isFinite(total) && total > MAX_AUDIO_CACHE_BYTES) return;
-
-			// Buffer into a fresh 200 so the cache always stores complete,
-			// sliceable bodies.
-			const buffer = await response.arrayBuffer();
-			if (buffer.byteLength > MAX_AUDIO_CACHE_BYTES) return;
-			const headers = copyResponseHeaders(response, {
-				'Content-Length': String(buffer.byteLength)
-			});
-			await cache.put(cacheKey, new Response(buffer, { status: 200, statusText: 'OK', headers }));
-			return;
-		}
-
-		// Partial — fetch the rest in the background so future plays hit cache.
-		await warmCacheInBackground(cache, cacheKey);
+		const blob = await response.blob();
+		if (blob.size !== length) return;
+		const headers = copyResponseHeaders(response, { 'Content-Length': String(length) });
+		await cache.put(key, new Response(blob, { status: 200, headers }));
 	} catch {
-		// Cache writes are best-effort. A partial-stream hangup, quota
-		// exhaustion, or opaque-response rejection here just means the
-		// next play will warm the cache instead.
+		// Quota, interrupted transfer or invalid response: leave it uncached.
 	}
-}
-
-function exceedsMaxCacheSize(contentLengthHeader: string | null): boolean {
-	if (!contentLengthHeader) return false;
-	const size = Number.parseInt(contentLengthHeader, 10);
-	if (!Number.isFinite(size)) return false;
-	return size > MAX_AUDIO_CACHE_BYTES;
-}
-
-const warmupInFlight = new Set<string>();
-async function warmCacheInBackground(cache: Cache, cacheKey: Request): Promise<void> {
-	if (warmupInFlight.has(cacheKey.url)) return;
-	warmupInFlight.add(cacheKey.url);
-	try {
-		const response = await fetch(cacheKey);
-		if (!response.ok || response.status !== 200) return;
-		if (exceedsMaxCacheSize(response.headers.get('content-length'))) return;
-		await cache.put(cacheKey, response);
-	} catch {
-		/* network failed — the next play will warm again */
-	} finally {
-		warmupInFlight.delete(cacheKey.url);
-	}
-}
-
-async function sliceCachedToRange(response: Response, rangeHeader: string): Promise<Response> {
-	const buffer = await response.clone().arrayBuffer();
-	const total = buffer.byteLength;
-
-	// Parse "bytes=START-END" / "bytes=START-" / "bytes=-SUFFIX".
-	const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
-	if (!match) {
-		return new Response(buffer, {
-			status: 200,
-			headers: copyResponseHeaders(response, { 'Content-Length': String(total) })
-		});
-	}
-
-	let start: number;
-	let end: number;
-	if (match[1] === '' && match[2] !== '') {
-		// Suffix range: last N bytes.
-		const suffix = Number.parseInt(match[2], 10);
-		start = Math.max(0, total - suffix);
-		end = total - 1;
-	} else {
-		start = match[1] === '' ? 0 : Number.parseInt(match[1], 10);
-		end = match[2] === '' ? total - 1 : Number.parseInt(match[2], 10);
-	}
-
-	if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= total) {
-		return new Response(null, {
-			status: 416,
-			statusText: 'Range Not Satisfiable',
-			headers: { 'Content-Range': `bytes */${total}` }
-		});
-	}
-
-	end = Math.min(end, total - 1);
-	const chunk = buffer.slice(start, end + 1);
-	const length = end - start + 1;
-
-	return new Response(chunk, {
-		status: 206,
-		statusText: 'Partial Content',
-		headers: copyResponseHeaders(response, {
-			'Content-Range': `bytes ${start}-${end}/${total}`,
-			'Content-Length': String(length),
-			'Accept-Ranges': 'bytes'
-		})
-	});
-}
-
-function copyResponseHeaders(response: Response, overrides: Record<string, string>): Headers {
-	const headers = new Headers();
-	response.headers.forEach((value, key) => {
-		const k = key.toLowerCase();
-		// Drop length/range so callers can set fresh, accurate values.
-		if (k === 'content-length' || k === 'content-range') return;
-		headers.set(key, value);
-	});
-	for (const [k, v] of Object.entries(overrides)) headers.set(k, v);
-	if (!headers.has('Accept-Ranges')) headers.set('Accept-Ranges', 'bytes');
-	return headers;
 }

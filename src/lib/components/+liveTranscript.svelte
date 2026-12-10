@@ -153,8 +153,10 @@
 	async function loadSrt(target: string) {
 		if (loadingUrls.has(target)) return;
 		loadingUrls.add(target);
+		const controller = new AbortController();
+		const timeout = setTimeout(() => controller.abort(), 8000);
 		try {
-			const res = await fetch(target);
+			const res = await fetch(target, { signal: controller.signal });
 			if (!res.ok) return;
 			const text = await res.text();
 			if (srtUrl === target) {
@@ -164,16 +166,22 @@
 		} catch {
 			// Network error — keep whatever we had; the next live poll retries.
 		} finally {
+			clearTimeout(timeout);
 			loadingUrls.delete(target);
 		}
 	}
 
+	let pollController: AbortController | null = null;
 	async function pollLiveState() {
-		if (document.hidden) return;
+		if (document.hidden || pollController) return;
+		const controller = new AbortController();
+		pollController = controller;
+		const timeout = setTimeout(() => controller.abort(), 8000);
 		try {
 			const sentAt = Date.now();
 			const res = await fetch(
-				`/api/live/radio-state${testToken ? `?test=${encodeURIComponent(testToken)}` : ''}`
+				`/api/live/radio-state${testToken ? `?test=${encodeURIComponent(testToken)}` : ''}`,
+				{ cache: 'no-store', signal: controller.signal }
 			);
 			if (!res.ok) return;
 			const receivedAt = Date.now();
@@ -190,6 +198,9 @@
 			tick();
 		} catch {
 			// Keep current state on network errors.
+		} finally {
+			clearTimeout(timeout);
+			if (pollController === controller) pollController = null;
 		}
 	}
 
@@ -226,6 +237,7 @@
 
 	onDestroy(() => {
 		if (pollTimer) clearInterval(pollTimer);
+		pollController?.abort();
 		if (tickTimer) clearInterval(tickTimer);
 		if (browser) document.body.style.overflow = '';
 	});
@@ -261,7 +273,9 @@
 			end: cue.endMs / 1000
 		}))
 	);
-	let visible = $derived(mode === 'live' ? liveActive && cues.length > 0 : cues.length > 0);
+	let visible = $derived(
+		mode === 'live' ? liveActive && loadedUrl === srtUrl && cues.length > 0 : cues.length > 0
+	);
 	let waitingForSync = $derived(
 		mode === 'live' && liveActive && cues.length > 0 && subtitles?.anchorEpochMs === null
 	);

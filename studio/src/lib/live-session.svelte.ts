@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
-import { followedMediaElement, lyrics } from './lyrics.svelte';
+import { clearSync, followedMediaElement, loadSrt, lyrics } from './lyrics.svelte';
 import { t } from './i18n.svelte';
+import { subtitleContentError } from './service-files';
 import { id, persist, studio } from './state.svelte';
 import {
 	publicDestinationReady,
@@ -37,6 +38,9 @@ export type LiveSession = {
 	active_phase?: 'ready' | 'opening' | 'sermon' | 'closing' | 'complete';
 	sermon_start_ms?: number | null;
 	sermon_end_ms?: number | null;
+	subtitle_srt_url?: string | null;
+	subtitle_srt_s3_key?: string | null;
+	subtitle_filename?: string | null;
 };
 export type YouTubeChannel = { id: string; title: string; updatedAt: string };
 
@@ -221,7 +225,9 @@ export const liveSession = $state({
 	missionnaireError: null as string | null,
 	/** An SRT is prepared before the service starts, then attached as soon as
 	 * the selected public session is live. */
-	subtitleStatus: 'idle' as 'idle' | 'uploading' | 'uploaded' | 'attached' | 'synced' | 'error'
+	subtitleStatus: 'idle' as
+		'idle' | 'uploading' | 'uploaded' | 'attached' | 'syncing' | 'synced' | 'error',
+	subtitleError: null as string | null
 });
 
 export function currentStudioSession() {
@@ -513,6 +519,73 @@ let uploadedSubtitle: { text: string; url: string; key: string } | null = null;
 let subtitleUpload: Promise<{ url: string; key: string }> | null = null;
 let attachedSessionId: string | null = null;
 let attachedSubtitleKey: string | null = null;
+let subtitleTask: Promise<boolean> | null = null;
+let subtitlePending = false;
+let subtitleForceHide = false;
+let lastSubtitleState: string | null = null;
+let visibleSubtitleSession: string | null = null;
+let subtitleLoadRequest = 0;
+let scheduledSubtitleSession: string | null = null;
+
+/** Reuse the exact SRT already attached in Admin. The server authorizes the
+ * session and returns its text, so Studio needs no direct S3 permissions. */
+export async function loadScheduledSubtitles(sessionId: string, replace = true): Promise<boolean> {
+	const session = liveSession.sessions.find((item) => item._id === sessionId);
+	if (!session?.subtitle_srt_s3_key) return false;
+	if (
+		uploadedSubtitle?.key === session.subtitle_srt_s3_key &&
+		uploadedSubtitle.text === lyrics.srtText
+	) {
+		scheduledSubtitleSession = sessionId;
+		return true;
+	}
+	const request = ++subtitleLoadRequest;
+	const previousText = lyrics.srtText;
+	const previousFile = lyrics.fileName;
+	const previousAnchor = lyrics.anchorEpochMs;
+	const previousFollow = lyrics.followLayerId;
+	const previousStatus = liveSession.subtitleStatus;
+	liveSession.subtitleStatus = 'uploading';
+	try {
+		const result = await post<{ text: string; url: string; key: string; filename: string }>({
+			action: 'load-subtitles',
+			sessionId
+		});
+		if (request !== subtitleLoadRequest || liveSession.selectedId !== sessionId) return false;
+		if (
+			lyrics.srtText !== previousText ||
+			lyrics.fileName !== previousFile ||
+			lyrics.anchorEpochMs !== previousAnchor ||
+			lyrics.followLayerId !== previousFollow ||
+			(!replace && previousText && previousText !== result.text)
+		) {
+			if (liveSession.subtitleStatus === 'uploading') liveSession.subtitleStatus = previousStatus;
+			return false;
+		}
+		const invalid = subtitleContentError(result.text);
+		if (invalid) throw new Error(invalid);
+		// If the operator had already loaded this exact SRT, reuse its key
+		// without disturbing a running subtitle clock.
+		if (lyrics.srtText !== result.text) {
+			clearSync();
+			loadSrt(result.text, result.filename);
+			lyrics.onAir = !liveSession.activeId;
+		}
+		studio.service.subtitleFileName = result.filename;
+		uploadedSubtitle = { text: result.text, url: result.url, key: result.key };
+		scheduledSubtitleSession = sessionId;
+		liveSession.subtitleStatus = 'uploaded';
+		liveSession.subtitleError = null;
+		persist();
+		if (liveSession.activeId === sessionId) void syncLiveLyrics();
+		return true;
+	} catch (error) {
+		if (request !== subtitleLoadRequest || liveSession.selectedId !== sessionId) return false;
+		liveSession.subtitleStatus = 'error';
+		liveSession.subtitleError = String(error);
+		return false;
+	}
+}
 
 export function subtitleNeedsAttach(
 	sessionId: string,
@@ -527,22 +600,22 @@ export function subtitleSyncAction(needsAttach: boolean, hasTimingSource: boolea
 	return hasTimingSource ? 'sync' : needsAttach ? 'attach' : null;
 }
 
-async function ensureTimedSubtitle() {
-	if (uploadedSubtitle?.text === lyrics.srtText) return uploadedSubtitle;
-	if (!subtitleUpload) {
-		const text = lyrics.srtText;
-		const file = new File(
-			[text],
-			lyrics.fileName.toLowerCase().endsWith('.srt') ? lyrics.fileName : 'studio.srt',
-			{ type: 'text/plain' }
-		);
-		subtitleUpload = upload(file, 'presign-subtitle')
-			.then((result) => {
-				uploadedSubtitle = { text, ...result };
-				return result;
-			})
-			.finally(() => (subtitleUpload = null));
+async function ensureTimedSubtitle(text = lyrics.srtText, filename = lyrics.fileName) {
+	if (uploadedSubtitle?.text === text) return uploadedSubtitle;
+	while (subtitleUpload) {
+		await subtitleUpload;
+		if (uploadedSubtitle?.text === text) return uploadedSubtitle;
 	}
+	const file = new File([text], filename.toLowerCase().endsWith('.srt') ? filename : 'studio.srt', {
+		type: 'text/plain'
+	});
+	subtitleUpload = upload(file, 'presign-subtitle')
+		.then((result) => {
+			uploadedSubtitle = { text, ...result };
+			scheduledSubtitleSession = null;
+			return result;
+		})
+		.finally(() => (subtitleUpload = null));
 	return subtitleUpload;
 }
 
@@ -554,102 +627,133 @@ export async function prepareLiveSubtitles(): Promise<boolean> {
 	try {
 		await ensureTimedSubtitle();
 		liveSession.subtitleStatus = 'uploaded';
+		liveSession.subtitleError = null;
 		liveSession.error = null;
 		return true;
 	} catch (error) {
 		liveSession.subtitleStatus = 'error';
-		liveSession.error = error instanceof Error ? error.message : String(error);
+		liveSession.subtitleError = error instanceof Error ? error.message : String(error);
+		liveSession.error = liveSession.subtitleError;
 		return false;
 	}
 }
 
-/** Publish the same timed lyrics Studio is drawing into the video to the
- * audio-only website. The media clock is authoritative for play/pause/seek. */
-export async function syncLiveLyrics(): Promise<boolean> {
-	if (
-		!liveSession.activeId ||
-		lyrics.mode !== 'timed' ||
-		!lyrics.srtText ||
-		lyrics.cues.length === 0
-	)
-		return false;
-	try {
-		const media = followedMediaElement(true);
-		const uploaded = await ensureTimedSubtitle();
-		const attach = subtitleNeedsAttach(
-			liveSession.activeId,
-			uploaded.key,
-			attachedSessionId,
-			attachedSubtitleKey
-		);
-		const action = subtitleSyncAction(attach, Boolean(media || lyrics.anchorEpochMs !== null));
-		// Keep a newly loaded SRT attached to the live immediately. Its clock stays
-		// closed until the matcher, media source, or operator establishes timing.
-		if (action === 'attach') {
-			await post({
-				action: 'attach-subtitles',
-				sessionId: liveSession.activeId,
-				subtitleUrl: uploaded.url,
-				subtitleKey: uploaded.key,
-				subtitleFilename: lyrics.fileName
-			});
-			attachedSessionId = liveSession.activeId;
-			attachedSubtitleKey = uploaded.key;
-			liveSession.subtitleStatus = 'attached';
+/** Serialize subtitle writes. A slow attach must never arrive after a newer
+ * start/hide/seek and erase its clock. During an outage only the latest Studio
+ * state is retried, so recovery resumes at the current cue. */
+export function syncLiveLyrics(): Promise<boolean> {
+	if (!liveSession.activeId || liveSession.publicRun?.ending) return Promise.resolve(false);
+	subtitlePending = true;
+	if (!subtitleTask) {
+		subtitleTask = (async () => {
+			while (subtitlePending && liveSession.activeId && !liveSession.publicRun?.ending) {
+				subtitlePending = false;
+				try {
+					await applyLiveSubtitleState();
+					liveSession.subtitleError = null;
+				} catch (error) {
+					liveSession.subtitleStatus = 'error';
+					liveSession.subtitleError = error instanceof Error ? error.message : String(error);
+					subtitlePending = true;
+					return false;
+				}
+			}
 			return true;
-		}
-		if (!action) return true;
-		const sampledAtMs = Date.now();
-		const sourcePositionMs = media
-			? Math.round(media.currentTime * 1000)
-			: Math.max(0, sampledAtMs - (lyrics.anchorEpochMs ?? sampledAtMs));
-		const paused = media ? media.paused : lyrics.anchorEpochMs === null;
-		// Once paused, publish the final source position; by the website's next
-		// poll the queued audio has drained and that is the position it must hold.
-		const positionMs = paused
-			? sourcePositionMs
-			: outputAlignedPositionMs(sourcePositionMs, sampledAtMs);
+		})().finally(() => (subtitleTask = null));
+	}
+	return subtitleTask;
+}
+
+export function retryLiveSubtitles() {
+	if (subtitlePending && !subtitleTask) return syncLiveLyrics();
+}
+
+async function applyLiveSubtitleState() {
+	const sessionId = liveSession.activeId!;
+	const text = lyrics.srtText;
+	const filename = lyrics.fileName;
+	const hasFile = lyrics.mode === 'timed' && Boolean(text) && lyrics.cues.length > 0;
+	const uploaded = hasFile ? await ensureTimedSubtitle(text, filename) : null;
+	// The SRT or session may have changed during an upload. Reconcile the
+	// newest state instead of attaching the old file to the new service.
+	if (liveSession.activeId !== sessionId || liveSession.publicRun?.ending) return;
+	if (text !== lyrics.srtText || filename !== lyrics.fileName) {
+		subtitlePending = true;
+		return;
+	}
+	const media = lyrics.followLayerId ? followedMediaElement(true) : null;
+	const anchor = lyrics.anchorEpochMs;
+	const timed = Boolean(
+		uploaded && lyrics.onAir && (media || (!lyrics.followLayerId && anchor !== null))
+	);
+	const attach = Boolean(
+		uploaded && subtitleNeedsAttach(sessionId, uploaded.key, attachedSessionId, attachedSubtitleKey)
+	);
+	const forceHide = subtitleForceHide;
+	const sampledAtMs = Date.now();
+	const position = media
+		? Math.round(media.currentTime * 1000)
+		: Math.max(0, sampledAtMs - (anchor ?? sampledAtMs));
+	const paused = media?.paused ?? false;
+	const signature = JSON.stringify([
+		sessionId,
+		uploaded?.key,
+		timed,
+		anchor,
+		lyrics.offsetMs,
+		lyrics.followLayerId,
+		media ? position : null,
+		paused
+	]);
+	if (timed && uploaded) {
+		if (signature === lastSubtitleState && !attach && !forceHide) return;
+		liveSession.subtitleStatus = 'syncing';
 		await post({
 			action: 'sync-subtitles',
-			sessionId: liveSession.activeId,
-			positionMs,
+			sessionId,
+			positionMs: paused ? position : outputAlignedPositionMs(position, sampledAtMs),
 			offsetMs: lyrics.offsetMs,
-			// Server clock + ffmpeg's output position keep the sidecar text on the
-			// audio users actually receive, even when Studio is encoding behind.
 			atEpochMs: serverEpochMs(sampledAtMs),
 			paused,
-			...(attach
-				? {
-						subtitleUrl: uploaded.url,
-						subtitleKey: uploaded.key,
-						subtitleFilename: lyrics.fileName
-					}
-				: {})
+			subtitleUrl: uploaded.url,
+			subtitleKey: uploaded.key,
+			subtitleFilename: filename
 		});
-		attachedSessionId = liveSession.activeId;
-		attachedSubtitleKey = uploaded.key;
 		liveSession.subtitleStatus = 'synced';
-		return true;
-	} catch (error) {
-		liveSession.subtitleStatus = 'error';
-		liveSession.error = error instanceof Error ? error.message : String(error);
-		return false;
+		visibleSubtitleSession = sessionId;
+	} else if (attach && uploaded && !forceHide) {
+		liveSession.subtitleStatus = 'syncing';
+		await post({
+			action: 'attach-subtitles',
+			sessionId,
+			subtitleUrl: uploaded.url,
+			subtitleKey: uploaded.key,
+			subtitleFilename: filename
+		});
+		liveSession.subtitleStatus = 'attached';
+		visibleSubtitleSession = null;
+	} else if (forceHide || visibleSubtitleSession === sessionId) {
+		liveSession.subtitleStatus = 'syncing';
+		await post({ action: 'hide-subtitles', sessionId, atEpochMs: serverEpochMs(outputEpochMs()) });
+		liveSession.subtitleStatus = uploaded ? 'attached' : 'idle';
+		visibleSubtitleSession = null;
+	} else {
+		return;
 	}
+	if (liveSession.activeId !== sessionId) return;
+	if (uploaded && (timed || (attach && !forceHide))) {
+		attachedSessionId = sessionId;
+		attachedSubtitleKey = uploaded.key;
+	}
+	lastSubtitleState = signature;
+	if (forceHide) subtitleForceHide = false;
 }
 
-/** Keep an attached SRT ready for a later automatic/manual lock without
- * exposing it to listeners during songs or a lost source. */
+/** Hide the public sidecar as well as the local overlay. */
 export async function hideLiveLyrics() {
 	if (!liveSession.activeId) return;
-	try {
-		await post({
-			action: 'hide-subtitles',
-			sessionId: liveSession.activeId,
-			atEpochMs: serverEpochMs(outputEpochMs())
-		});
-	} catch (error) {
-		liveSession.error = error instanceof Error ? error.message : String(error);
-	}
+	subtitleForceHide = true;
+	await syncLiveLyrics();
 }
 
 export async function syncServiceWorkflow() {
@@ -707,6 +811,7 @@ export async function createSession(draft: NewSession) {
 			a.scheduled_at.localeCompare(b.scheduled_at)
 		);
 		liveSession.selectedId = result.session._id;
+		if (result.session.subtitle_srt_s3_key) void loadScheduledSubtitles(result.session._id);
 		studio.service.type = draft.serviceType;
 		studio.service.phase = 'ready';
 		if (draft.serviceType === 'live' && studio.settings.recordingMode === 'off') {
@@ -722,6 +827,24 @@ export async function createSession(draft: NewSession) {
 
 export async function selectSession(sessionId: string) {
 	if (liveSession.publicRun && liveSession.publicRun.id !== sessionId) return;
+	if (liveSession.selectedId !== sessionId && !liveSession.publicRun) {
+		++subtitleLoadRequest;
+		liveSession.subtitleError = null;
+		if (liveSession.subtitleStatus === 'uploading') liveSession.subtitleStatus = 'idle';
+	}
+	if (
+		!liveSession.publicRun &&
+		scheduledSubtitleSession &&
+		scheduledSubtitleSession !== sessionId &&
+		uploadedSubtitle?.text === lyrics.srtText
+	) {
+		// Do not accidentally attach a previous service's automatically loaded SRT.
+		loadSrt('', '');
+		clearSync();
+		studio.service.subtitleFileName = '';
+		scheduledSubtitleSession = null;
+		liveSession.subtitleStatus = 'idle';
+	}
 	liveSession.selectedId = sessionId;
 	// Never let a previous service's channel/key survive while the next one's
 	// credentials are being resolved.
@@ -734,6 +857,9 @@ export async function selectSession(sessionId: string) {
 			studio.settings.recordingMode = 'both';
 		}
 		persist();
+	}
+	if (session?.subtitle_srt_s3_key && (!liveSession.publicRun || !lyrics.srtText)) {
+		void loadScheduledSubtitles(sessionId, false);
 	}
 	if (!session?.youtube_url || session.is_test) {
 		return;
@@ -838,6 +964,7 @@ export async function logoutStudio(): Promise<boolean> {
 	liveSession.missionnaireReady = false;
 	liveSession.missionnaireError = null;
 	liveSession.subtitleStatus = 'idle';
+	liveSession.subtitleError = null;
 	disableManagedMissionnaire();
 	attachedSessionId = null;
 	attachedSubtitleKey = null;
@@ -888,6 +1015,9 @@ async function readMissionnaire(run: PublicRun): Promise<PublicStatus> {
 	liveSession.activeStartedAt = null;
 	attachedSessionId = null;
 	attachedSubtitleKey = null;
+	lastSubtitleState = null;
+	visibleSubtitleSession = null;
+	subtitleForceHide = false;
 	if (status === 'live') return 'waiting';
 	return status === 'ended' || status === 'cancelled' ? 'ended' : 'off';
 }
@@ -944,7 +1074,7 @@ async function updatePublicDestinations(allowChange: boolean, canContinue = () =
 								const audio = await missionnaireAudioStatus();
 								if (!audio.reachable) throw new Error(t('error.missionnaireAudioUnreachable'));
 								if (!audio.sourceActive) throw new Error(t('error.missionnaireAudioMissing'));
-								if (!canChange()) return;
+								if (!canChange() || liveSession.activeId === run.id) return;
 								await post({ action: 'start', sessionId: run.id, subtitleMode: 'armed' });
 							}
 						}

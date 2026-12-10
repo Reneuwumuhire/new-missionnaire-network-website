@@ -13,7 +13,14 @@
 		timedPositionMs
 	} from '../lib/lyrics.svelte';
 	import { t } from '../lib/i18n.svelte';
-	import { hideLiveLyrics, prepareLiveSubtitles, syncLiveLyrics } from '../lib/live-session.svelte';
+	import {
+		hideLiveLyrics,
+		prepareLiveSubtitles,
+		syncLiveLyrics,
+		liveSession,
+		currentStudioSession,
+		loadScheduledSubtitles
+	} from '../lib/live-session.svelte';
 	import { referenceSourceLayer } from '../lib/state.svelte';
 	import {
 		chooseReferenceAudio,
@@ -74,6 +81,8 @@
 	}
 
 	function startTimed(cueStartMs: number) {
+		lyrics.onAir = true;
+		lyrics.followLayerId = null;
 		anchorAt(cueStartMs);
 		void syncLiveLyrics();
 	}
@@ -168,7 +177,12 @@
 				class="studio-chip {lyrics.onAir
 					? 'bg-emerald-500/15 text-success'
 					: 'bg-red-500/20 text-danger'}"
-				onclick={() => (lyrics.onAir = !lyrics.onAir)}
+				onclick={() => {
+					lyrics.onAir = !lyrics.onAir;
+					if (lyrics.mode !== 'timed') return;
+					if (lyrics.onAir) void syncLiveLyrics();
+					else void hideLiveLyrics();
+				}}
 				title={t('lyrics.toggleHint')}
 			>
 				{lyrics.onAir ? t('lyrics.shown') : t('lyrics.hidden')}
@@ -181,6 +195,25 @@
 		>
 			{live.current || '—'}
 		</p>
+		{#if liveSession.activeId && lyrics.mode === 'timed' && lyrics.srtText}
+			<p
+				class="mt-1 text-[12px] {liveSession.subtitleStatus === 'synced'
+					? 'text-success'
+					: 'text-muted'}"
+				role="status"
+			>
+				{liveSession.subtitleStatus === 'synced'
+					? t('lyrics.websiteSynced')
+					: liveSession.subtitleStatus === 'error'
+						? t('lyrics.websiteRetrying')
+						: liveSession.subtitleStatus === 'syncing'
+							? t('lyrics.websiteUpdating')
+							: t('lyrics.websiteWaiting')}
+			</p>
+		{/if}
+		{#if liveSession.subtitleError}
+			<p class="mt-1 break-words text-[12px] text-warning">{liveSession.subtitleError}</p>
+		{/if}
 		{#if live.next}
 			<p class="mt-2 truncate text-[12px] text-muted">
 				<span class="mr-1 font-semibold">{t('lyrics.upNext')}</span>
@@ -192,6 +225,14 @@
 	<!-- ── Load ───────────────────────────────────────────── -->
 	<div class="flex flex-wrap items-center gap-2 border-b border-ink-700 px-3 py-2">
 		<button class="studio-chip" onclick={() => fileInput?.click()}>{t('lyrics.open')}</button>
+		{#if currentStudioSession()?.subtitle_srt_s3_key && liveSession.selectedId}
+			<button
+				class="studio-chip"
+				disabled={liveSession.subtitleStatus === 'uploading'}
+				onclick={() => void loadScheduledSubtitles(liveSession.selectedId!)}
+				>{t('lyrics.useScheduled')}</button
+			>
+		{/if}
 		<button class="studio-chip" onclick={() => (pasteOpen = !pasteOpen)}>{t('lyrics.paste')}</button
 		>
 		{#if lyrics.mode === 'manual' && lyrics.lines.length > 0}

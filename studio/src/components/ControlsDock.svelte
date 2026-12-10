@@ -194,7 +194,7 @@
 		{#if canGoLive}
 			<button
 				class="flex h-10 w-full items-center justify-center gap-2 bg-red-600 text-[13px] font-semibold text-white transition-colors hover:bg-red-700 disabled:cursor-wait disabled:opacity-50"
-				disabled={broadcast.publishing || liveSession.publicBusy}
+				disabled={broadcast.publishing || liveSession.publicBusy || broadcast.publicAutoRetry}
 				title={t('controls.goLiveHint')}
 				onclick={() => void goLivePublic()}
 			>
@@ -206,7 +206,9 @@
 				{:else}
 					{t(
 						publicRun
-							? 'controls.retryPublicStart'
+							? broadcast.publicAutoRetry
+								? 'controls.publicAutoRetry'
+								: 'controls.retryPublicStart'
 							: selectedSession?.is_test
 								? 'controls.startPrivateTest'
 								: 'controls.goLive'
@@ -215,6 +217,9 @@
 			</button>
 		{/if}
 		{#if publicRun}
+			{#if broadcast.publicAutoRetry && !publicRun.ending && publicNames.some((name) => destinations[name].status !== 'live')}
+				<p class="text-[12px] text-warning">{t('controls.publicAutoRetryHint')}</p>
+			{/if}
 			<div class="space-y-1 border border-ink-700 p-2 text-[12px]" aria-live="polite">
 				{#each publicNames as name (name)}
 					{@const destination = destinations[name]}

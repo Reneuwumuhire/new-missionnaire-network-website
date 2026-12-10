@@ -162,13 +162,12 @@ async function advancePrepared(from: ServicePhase) {
 			const sermon = element(studio.service.sermonLayerId)!;
 			sermon.currentTime = 0;
 			followMedia(studio.service.sermonLayerId);
-			// Captions must reach listeners before they appear on Studio's Program.
-			lyrics.onAir = await syncLiveLyrics();
-			if (!lyrics.onAir)
-				serviceRuntime.error =
-					'Subtitles were not attached to the live session; they stay off in Studio.';
+			// Local playback must not wait for a slow website response.
+			lyrics.onAir = true;
+			void syncLiveLyrics();
 			element(studio.service.closingLayerId)!.preload = 'auto';
 			await sermon.play();
+			void syncLiveLyrics();
 		} else if (from === 'sermon') {
 			lyrics.onAir = false;
 			clearSync();
@@ -208,9 +207,27 @@ export function bindPreparedQueue() {
 		};
 		media.addEventListener('ended', ended);
 		media.addEventListener('error', failed);
+		// Follow the actual sermon transport, even if a different source is
+		// selected in the MediaBar when the programme advances.
+		const syncTiming = () => {
+			if (
+				phase === 'sermon' &&
+				studio.service.phase === 'sermon' &&
+				lyrics.followLayerId === layerId &&
+				lyrics.onAir
+			)
+				void syncLiveLyrics();
+		};
+		if (phase === 'sermon') {
+			for (const event of ['play', 'pause', 'seeked']) media.addEventListener(event, syncTiming);
+		}
 		bound.push(() => {
 			media.removeEventListener('ended', ended);
 			media.removeEventListener('error', failed);
+			if (phase === 'sermon') {
+				for (const event of ['play', 'pause', 'seeked'])
+					media.removeEventListener(event, syncTiming);
+			}
 		});
 	}
 }
@@ -250,18 +267,16 @@ export async function startLiveSermon(outputMediaMs: number) {
 	try {
 		// Recording is intentionally first: caption failure must never lose audio.
 		markProgrammeRecordingStarted();
-		await startCloudRecording();
+		const startingRecording = startCloudRecording();
+		clearSync();
+		lyrics.anchorEpochMs = Date.now();
+		lyrics.onAir = true;
+		void syncLiveLyrics();
+		await startingRecording;
 		if (recording.error && !recording.localPath) {
 			serviceRuntime.recordingStatus = 'failed';
 			serviceRuntime.error = `Recording failed: ${recording.error}`;
 		}
-		lyrics.onAir = false;
-		clearSync();
-		lyrics.anchorEpochMs = Date.now();
-		lyrics.onAir = await syncLiveLyrics();
-		if (!lyrics.onAir)
-			serviceRuntime.error =
-				'Subtitles were not attached to the live session; they stay off in Studio.';
 	} finally {
 		serviceRuntime.busy = false;
 		persist();

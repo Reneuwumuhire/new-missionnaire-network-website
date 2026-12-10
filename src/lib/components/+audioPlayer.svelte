@@ -63,7 +63,7 @@
 	import { createPlaybackStallDetector, reloadAudio } from '$lib/utils/audioRecovery';
 	import { getLiveTimeline } from '$lib/utils/liveTimeline';
 	// ── BEGIN: cache indicator imports (added) ────────────────────
-	import { isCached, prefetchAudio } from '$lib/audioCache';
+	import { evictCachedAudio, isCached, prefetchAudio } from '$lib/audioCache';
 	import { isOnline } from '$lib/onlineStatus';
 	// ── END: cache indicator imports ──────────────────────────────
 
@@ -862,8 +862,10 @@
 	// because iOS fires `pause` on the element but doesn't auto-resume once
 	// the interruption ends.
 	let userWantsToPlay = false;
+	let playbackIntentGeneration = 0;
 
 	function setUserWantsToPlay(v: boolean) {
+		if (userWantsToPlay !== v) playbackIntentGeneration++;
 		userWantsToPlay = v;
 		if (!v) {
 			cancelSessionReload();
@@ -2297,7 +2299,7 @@
 		const isStalled = createPlaybackStallDetector();
 		const stallWatch = setInterval(() => {
 			if (!audio || destroyed) return;
-			const recoverableError = audio.error?.code === 2 || audio.error?.code === 3;
+			const recoverableError = [2, 3, 4].includes(audio.error?.code ?? 0);
 			if (
 				isStalled({
 					src: audio.src,
@@ -2310,12 +2312,33 @@
 						!isReloadingSession &&
 						!audio.seeking &&
 						!audio.ended &&
-						(!audio.paused || recoverableError) &&
+						(!audio.paused || recoverableError || pendingPlaybackIntent === 'play') &&
 						navigator.onLine
 				})
 			) {
-				console.warn('[AudioPlayer] Media clock stalled — restoring the current track');
-				safePlay('long');
+				console.warn('[AudioPlayer] Media clock stalled — repairing the current track cache');
+				const media = audio;
+				const src = media.src;
+				const selected = $selectAudio;
+				const intent = playbackIntentGeneration;
+				const position = getReliablePlaybackTime();
+				void evictCachedAudio(src).then(() => {
+					if (
+						destroyed ||
+						audio !== media ||
+						media.src !== src ||
+						$selectAudio !== selected ||
+						playbackIntentGeneration !== intent ||
+						!userWantsToPlay ||
+						isLiveTrack ||
+						media.ended ||
+						media.seeking ||
+						isReloadingSession ||
+						media.currentTime > position + 0.25
+					)
+						return;
+					safePlay('long');
+				});
 			}
 		}, 3000);
 

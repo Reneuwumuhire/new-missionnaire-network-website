@@ -515,9 +515,11 @@
 								? 'Subtitles uploaded — they will attach when this live starts.'
 								: liveSession.subtitleStatus === 'attached'
 									? 'Subtitles attached to the live — waiting for the sermon.'
-									: liveSession.subtitleStatus === 'synced'
-										? 'Subtitles are synced for listeners.'
-										: 'Subtitle upload failed.'}
+									: liveSession.subtitleStatus === 'syncing'
+										? 'Synchronizing website subtitles…'
+										: liveSession.subtitleStatus === 'synced'
+											? 'Subtitles are synced for listeners.'
+											: liveSession.subtitleError || 'Subtitle synchronization failed.'}
 					</p>{/if}
 				{#if validatingFile}<p role="status" class="text-xs text-muted">
 						Checking audio file…
