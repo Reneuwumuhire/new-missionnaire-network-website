@@ -146,9 +146,12 @@ YouTube while Missionnaire is on air leaves the Missionnaire connection and
 local recording running.
 
 For a scheduled YouTube broadcast connected through Admin, Studio verifies
-start and end through YouTube. If one destination succeeds, use **Retry going
-live** or **Retry ending broadcast** for the unresolved destination. After a
-restart, Studio checks the previous service before offering recovery. For a
+start and end through YouTube. If one destination succeeds, Studio automatically retries unresolved public
+starts with backoff while the capture remains active. An explicit stop cancels
+retries. Use **Retry ending broadcast** for an unresolved stop. After a restart,
+Studio checks the previous service before offering recovery. The managed
+Missionnaire radio output sends only audio; YouTube and local video recording
+retain their normal video settings. For a
 manual YouTube stream key, verify and end the broadcast in YouTube Studio.
 
 ### Stream health
@@ -234,6 +237,18 @@ anchor + offset model the admin panel's live-transcript panel already uses.
 **Manual** — paste the subtitles, one line per screen, and tap through with
 **Space** (↑/↓ to correct). Every tap is timestamped, so _Export .srt_ gives you
 a real subtitle file for the recording afterwards.
+
+### Website captions without Admin
+
+Select the scheduled service in Studio. If an SRT is already attached, Studio
+loads that file automatically, reusing the original upload. A different SRT
+selected locally is preserved; use **Use scheduled SRT** to switch back.
+
+Start the timed subtitles (or the prepared/live sermon workflow) in Studio.
+The website receives the same start, seek, timing correction, pause and
+show/hide state. The Lyrics dock reports when the website confirms the change;
+failed synchronization is retried automatically without stopping the local
+programme. No second subtitle start in Admin is required.
 
 ### What this does and does not sync
 

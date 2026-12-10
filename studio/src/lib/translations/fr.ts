@@ -228,6 +228,9 @@ const fr: Record<keyof typeof en, string> = {
 	'controls.publicEnded': 'Terminé',
 	'controls.publicUnconfirmed':
 		'Studio n’a pas pu confirmer le changement. Vérifiez la destination et réessayez.',
+	'controls.publicAutoRetry': 'Reconnexion automatique…',
+	'controls.publicAutoRetryHint':
+		'Studio réessaiera les destinations en attente sans interrompre les flux connectés.',
 	'controls.retryPublicStart': 'Réessayer la mise en direct',
 	'controls.retryPublicEnd': 'Réessayer la fin de diffusion',
 	'controls.endPublic': 'Terminer la diffusion',
@@ -243,10 +246,9 @@ const fr: Record<keyof typeof en, string> = {
 		'Arr\u00eate d\u2019alimenter les destinations retenues. La diffusion principale continue. YouTube termine son direct depuis Studio.',
 	'controls.openYouTube': 'Ouvrir YouTube Studio',
 	'controls.openYouTubeHint': 'Vérifiez le direct YouTube, le signal d’aperçu et l’état du flux.',
-	'error.missionnaireAudioUnreachable':
-		'Impossible de vérifier le serveur audio Missionnaire. Réessayez de passer en direct.',
+	'error.missionnaireAudioUnreachable': 'Impossible de vérifier le serveur audio Missionnaire.',
 	'error.missionnaireAudioMissing':
-		'Missionnaire attend le signal audio. Laissez la prévisualisation tourner et passez en direct quand le moniteur de l’administration reçoit le son.',
+		'Missionnaire attend le signal audio. Laissez la prévisualisation tourner.',
 
 	// ── Vérification avant diffusion ─────────────────────────────
 	'preflight.title': 'Vérification avant diffusion',
@@ -307,6 +309,11 @@ const fr: Record<keyof typeof en, string> = {
 
 	// ── Lyrics ──────────────────────────────────────────────────
 	'lyrics.upNext': 'À suivre',
+	'lyrics.websiteUpdating': 'Synchronisation des sous-titres du site…',
+	'lyrics.websiteSynced': 'Sous-titres du site synchronisés',
+	'lyrics.websiteRetrying': 'Reconnexion automatique des sous-titres du site…',
+	'lyrics.websiteWaiting': 'Sous-titres du site prêts — en attente du minutage',
+	'lyrics.useScheduled': 'Utiliser le SRT programmé',
 	'lyrics.onAir': 'À l’antenne',
 	'lyrics.shown': 'Affiché',
 	'lyrics.hidden': 'Masqué',

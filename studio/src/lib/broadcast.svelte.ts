@@ -74,6 +74,7 @@ export const broadcast = $state({
 	starting: false,
 	stopping: false,
 	publishing: false,
+	publicAutoRetry: false,
 	error: null as string | null,
 	stats: null as Stats | null,
 	targets: [] as TargetStatus[],
@@ -109,6 +110,8 @@ let recovering = false;
 let heldTask: Promise<void> | null = null;
 let publicStartTask: Promise<void> | null = null;
 let lifecycle = 0;
+let nextPublicRetryAt = 0;
+let publicRetryDelay = 5_000;
 let recoveryTimes: number[] = [];
 
 const CAPTURE_STALL_MS = 4_000;
@@ -136,6 +139,8 @@ export interface Ingest {
 	name: string;
 	url: string;
 	missionnaire?: boolean;
+	/** The managed Missionnaire radio ingest only consumes audio. */
+	audio_only?: boolean;
 }
 
 interface StreamConfig {
@@ -320,6 +325,7 @@ async function stopRecorder() {
 }
 
 async function failCapture() {
+	broadcast.publicAutoRetry = false;
 	stopWatchdog();
 	await heldTask;
 	await stopRecorder();
@@ -434,6 +440,7 @@ export async function startBroadcast(
 ) {
 	if (isStreaming() || broadcast.starting || broadcast.stopping) return;
 	const generation = ++lifecycle;
+	broadcast.publicAutoRetry = false;
 	broadcast.error = null;
 	broadcast.starting = true;
 	broadcast.captureState = 'healthy';
@@ -456,7 +463,10 @@ export async function startBroadcast(
 			destinations.map((destination) => ({
 				name: destination.name,
 				url: destinationUrl(destination),
-				missionnaire: destinationPlatform(destination) === 'missionnaire'
+				missionnaire: destinationPlatform(destination) === 'missionnaire',
+				audio_only: Boolean(
+					destination.managed && destinationPlatform(destination) === 'missionnaire' && audioTrack
+				)
 			}));
 		const { settings } = studio;
 		const recordLocal = recordsLocal();
@@ -612,6 +622,7 @@ export async function stopBroadcast() {
 		return;
 	const { activeId, activeStartedAt } = liveSession;
 	++lifecycle;
+	broadcast.publicAutoRetry = false;
 	markPublicEnding();
 	broadcast.stopping = true;
 	stopWatchdog();
@@ -745,7 +756,13 @@ export async function goLiveHeld(): Promise<void> {
 		...active.main,
 		targets: held.map((destination) => ({
 			name: destination.name,
-			url: destinationUrl(destination)
+			url: destinationUrl(destination),
+			missionnaire: destinationPlatform(destination) === 'missionnaire',
+			audio_only: Boolean(
+				destination.managed &&
+				destinationPlatform(destination) === 'missionnaire' &&
+				active.main.has_audio
+			)
 		})),
 		record_local: false
 	};
@@ -754,6 +771,38 @@ export async function goLiveHeld(): Promise<void> {
 		return;
 	}
 	await startHeld(active, config);
+}
+
+/** Check on the existing five-second public-status clock. Only an explicit Go
+ * Live in this capture lifecycle authorizes changes; a restored session or
+ * preview alone never starts a public broadcast. */
+export async function retryPublicBroadcast(now = Date.now()) {
+	if (
+		!broadcast.publicAutoRetry ||
+		!liveSession.publicRun ||
+		liveSession.publicRun.ending ||
+		!runtime ||
+		broadcast.stopping
+	)
+		return;
+	const { missionnaire, youtube } = liveSession.publicDestinations;
+	if (
+		missionnaire.status === 'live' &&
+		(!liveSession.publicRun.youtube || youtube.status === 'live')
+	) {
+		publicRetryDelay = 5_000;
+		nextPublicRetryAt = 0;
+		return;
+	}
+	if (
+		now < nextPublicRetryAt ||
+		broadcast.publishing ||
+		liveSession.publicBusy ||
+		recovering ||
+		checkingPublicEnd
+	)
+		return;
+	await publishPublicRun();
 }
 
 export async function goLivePublic(): Promise<void> {
@@ -769,20 +818,28 @@ export async function goLivePublic(): Promise<void> {
 	)
 		return;
 	beginPublicRun(session);
+	broadcast.publicAutoRetry = true;
+	publicRetryDelay = 5_000;
+	await publishPublicRun();
+}
+
+async function publishPublicRun(): Promise<void> {
+	const run = liveSession.publicRun;
+	if (!run || !runtime || run.ending) return;
 	broadcast.publishing = true;
-	broadcast.error = null;
 	const generation = lifecycle;
-	const previewRun = runtime?.runIds.main;
+	const previewRun = runtime.runIds.main;
 	const canContinue = () =>
 		generation === lifecycle &&
 		previewRun === runtime?.runIds.main &&
+		broadcast.publicAutoRetry &&
 		!recovering &&
 		!broadcast.stopping;
 	try {
 		publicStartTask = startPublicDestinations(canContinue);
 		await publicStartTask;
 		if (
-			!session.is_test &&
+			!run.isTest &&
 			canContinue() &&
 			Object.values(liveSession.publicDestinations).some(({ status }) => status === 'live')
 		) {
@@ -791,6 +848,8 @@ export async function goLivePublic(): Promise<void> {
 	} finally {
 		publicStartTask = null;
 		broadcast.publishing = false;
+		nextPublicRetryAt = Date.now() + publicRetryDelay;
+		publicRetryDelay = Math.min(publicRetryDelay * 2, 30_000);
 	}
 }
 

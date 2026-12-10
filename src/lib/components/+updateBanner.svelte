@@ -81,6 +81,16 @@
 		let disposed = false;
 		let registration: ServiceWorkerRegistration | null = null;
 		let onUpdateFound: (() => void) | null = null;
+		let lastCheck = 0;
+		const checkForUpdate = () => {
+			if (!registration || document.hidden || Date.now() - lastCheck < 60_000) return;
+			lastCheck = Date.now();
+			void registration.update().catch(() => {});
+			void applyWaitingSilently(registration.waiting);
+		};
+		window.addEventListener('focus', checkForUpdate);
+		window.addEventListener('online', checkForUpdate);
+		document.addEventListener('visibilitychange', checkForUpdate);
 
 		(async () => {
 			try {
@@ -94,6 +104,7 @@
 
 				onUpdateFound = () => trackInstalling(reg);
 				reg.addEventListener('updatefound', onUpdateFound);
+				checkForUpdate();
 			} catch {
 				/* SW unsupported or registration unavailable — silently skip. */
 			}
@@ -101,6 +112,9 @@
 
 		return () => {
 			disposed = true;
+			window.removeEventListener('focus', checkForUpdate);
+			window.removeEventListener('online', checkForUpdate);
+			document.removeEventListener('visibilitychange', checkForUpdate);
 			if (registration && onUpdateFound) {
 				registration.removeEventListener('updatefound', onUpdateFound);
 			}

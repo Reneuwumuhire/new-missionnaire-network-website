@@ -66,12 +66,12 @@ pub struct PacketHub {
 
 impl PacketHub {
 	pub fn start(
-		self: &Arc<Self>, app: AppHandle, bin: &Path, url: String,
+		self: &Arc<Self>, app: AppHandle, bin: &Path, url: String, audio_only: bool,
 		group: String, run_id: u64, index: usize,
 	) -> Publisher {
 		let input = Arc::new(Subscription::default());
 		self.subscribers.lock().unwrap().push(Arc::downgrade(&input));
-		let args = publish_args(&url);
+		let args = publish_args(&url, audio_only);
 		let bin = bin.to_owned();
 		let hub = self.clone();
 		let worker = input.clone();
@@ -243,14 +243,24 @@ impl PacketHub {
 	}
 }
 
-pub fn publish_args(url: &str) -> Vec<String> {
-	[
+pub fn publish_args(url: &str, audio_only: bool) -> Vec<String> {
+	let mut args = vec![
 		"-hide_banner", "-loglevel", "warning", "-nostdin", "-nostats",
 		"-stats_period", "0.25", "-progress", "pipe:1",
 		"-f", "flv", "-analyzeduration", "500000", "-probesize", "65536", "-i", "pipe:0",
-		"-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-flush_packets", "1",
-		"-rw_timeout", "4000000", "-flvflags", "no_duration_filesize", "-f", "flv", url,
-	].into_iter().map(String::from).collect()
+	];
+	if audio_only {
+		// Missionnaire's radio transcoder discards video anyway. Keep the
+		// shared encoder/recording unchanged and omit video on this uplink.
+		args.extend(["-map", "0:a:0", "-vn"]);
+	} else {
+		args.extend(["-map", "0:v:0", "-map", "0:a:0?"]);
+	}
+	args.extend([
+		"-c", "copy", "-flush_packets", "1", "-rw_timeout", "4000000",
+		"-flvflags", "no_duration_filesize", "-f", "flv", url,
+	]);
+	args.into_iter().map(String::from).collect()
 }
 
 fn publish(
@@ -424,6 +434,17 @@ mod tests {
 	}
 
 	#[test]
+	fn audio_only_publisher_never_maps_video() {
+		let args = publish_args("rtmp://localhost:1935/live/radio", true);
+		assert!(args.windows(2).any(|pair| pair == ["-map", "0:a:0"]));
+		assert!(args.iter().any(|arg| arg == "-vn"));
+		assert!(!args.iter().any(|arg| arg == "0:v:0"));
+		let video = publish_args("rtmp://localhost:1935/live/video", false);
+		assert!(video.windows(2).any(|pair| pair == ["-map", "0:v:0"]));
+		assert!(!video.iter().any(|arg| arg == "-vn"));
+	}
+
+	#[test]
 	#[ignore = "requires FFmpeg"]
 	fn bootstrapped_packets_remux_and_decode_with_audio() {
 		let ffmpeg = crate::ffmpeg::resolve_ffmpeg().unwrap();
@@ -435,34 +456,37 @@ mod tests {
 		]).output().unwrap();
 		assert!(source.status.success(), "{}", String::from_utf8_lossy(&source.stderr));
 
-		let hub = PacketHub::default();
-		let (_subscriber, rx, overflowed) = subscribe(&hub, QUEUE_PACKETS);
-		hub.read(source.stdout.as_slice()).unwrap();
-		assert!(!overflowed.load(Relaxed));
-		// The publishing command reserves stdout for progress. Keep the decoded
-		// media separate by using stderr for progress during the fixture.
-		let mut args = publish_args("pipe:1");
-		let progress_pipe = args.iter().position(|arg| arg == "-progress").unwrap() + 1;
-		args[progress_pipe] = "pipe:2".into();
-		let mut publisher = ffmpeg_command(&ffmpeg).args(args)
-			.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-		let mut stdin = publisher.stdin.take().unwrap();
-		let packets: Vec<_> = rx.try_iter().collect();
-		assert!(!packets.is_empty());
-		let input = thread::spawn(move || {
-			for packet in packets { stdin.write_all(&packet).unwrap(); }
-		});
-		let published = publisher.wait_with_output().unwrap();
-		input.join().unwrap();
-		assert!(published.status.success(), "{}", String::from_utf8_lossy(&published.stderr));
-		assert!(published.stdout.starts_with(b"FLV"));
+		for audio_only in [false, true] {
+			let hub = PacketHub::default();
+			let (_subscriber, rx, overflowed) = subscribe(&hub, QUEUE_PACKETS);
+			hub.read(source.stdout.as_slice()).unwrap();
+			assert!(!overflowed.load(Relaxed));
+			// The publishing command reserves stdout for progress. Keep the decoded
+			// media separate by using stderr for progress during the fixture.
+			let mut args = publish_args("pipe:1", audio_only);
+			let progress_pipe = args.iter().position(|arg| arg == "-progress").unwrap() + 1;
+			args[progress_pipe] = "pipe:2".into();
+			let mut publisher = ffmpeg_command(&ffmpeg).args(args)
+				.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+			let mut stdin = publisher.stdin.take().unwrap();
+			let packets: Vec<_> = rx.try_iter().collect();
+			assert!(!packets.is_empty());
+			let input = thread::spawn(move || {
+				for packet in packets { stdin.write_all(&packet).unwrap(); }
+			});
+			let published = publisher.wait_with_output().unwrap();
+			input.join().unwrap();
+			assert!(published.status.success(), "{}", String::from_utf8_lossy(&published.stderr));
+			assert!(published.stdout.starts_with(b"FLV"));
 
-		let mut decoder = ffmpeg_command(ffmpeg).args([
-			"-v", "error", "-xerror", "-f", "flv", "-i", "pipe:0",
-			"-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-",
-		]).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-		decoder.stdin.take().unwrap().write_all(&published.stdout).unwrap();
-		let decoded = decoder.wait_with_output().unwrap();
-		assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+			let mut decoder = ffmpeg_command(&ffmpeg);
+			decoder.args(["-v", "error", "-xerror", "-f", "flv", "-i", "pipe:0", "-map", "0:a:0"]);
+			if !audio_only { decoder.args(["-map", "0:v:0"]); }
+			let mut decoder = decoder.args(["-f", "null", "-"])
+				.stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+			decoder.stdin.take().unwrap().write_all(&published.stdout).unwrap();
+			let decoded = decoder.wait_with_output().unwrap();
+			assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+		}
 	}
 }

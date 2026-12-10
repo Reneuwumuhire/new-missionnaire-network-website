@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
 	import { listen } from '@tauri-apps/api/event';
 	import ControlsDock from './components/ControlsDock.svelte';
@@ -31,6 +31,7 @@
 	import {
 		broadcast,
 		checkPublicBroadcastEnd,
+		retryPublicBroadcast,
 		isStreaming,
 		startBroadcast,
 		stopBroadcast,
@@ -71,6 +72,7 @@
 		refreshSessions,
 		refreshYouTubeStatus,
 		syncLiveLyrics,
+		retryLiveSubtitles,
 		type LiveSession
 	} from './lib/live-session.svelte';
 	import { recording } from './lib/recording.svelte';
@@ -97,7 +99,6 @@
 			lastLoggedError = '';
 		}
 	});
-	let subtitleAttachAttempt = '';
 	const SETUP_KEY = 'missionnaire-studio-configured-v1';
 	const needsSetup = localStorage.getItem(SETUP_KEY) !== '1';
 	let setupOpen = $state(needsSetup);
@@ -123,20 +124,21 @@
 		dialog = 'new-session';
 	}
 
-	// A Studio restart or hot update must not strand an SRT that was already
-	// selected for the live currently on air. The key makes this one attempt per
-	// session/file; loading a different SRT creates a new attempt.
+	// Every timing/visibility change is published, not just the first file
+	// attachment. If Studio timed the SRT before Go Live, the active gate
+	// transition sends its current position automatically.
 	$effect(() => {
 		const sessionId = liveSession.activeId;
-		const text = lyrics.srtText;
-		if (!sessionId || lyrics.mode !== 'timed' || !text || lyrics.cues.length === 0) {
-			subtitleAttachAttempt = '';
-			return;
-		}
-		const attempt = `${sessionId}:${text}`;
-		if (subtitleAttachAttempt === attempt) return;
-		subtitleAttachAttempt = attempt;
-		void syncLiveLyrics();
+		void lyrics.mode;
+		void lyrics.srtText;
+		void lyrics.anchorEpochMs;
+		void lyrics.offsetMs;
+		void lyrics.followLayerId;
+		void lyrics.onAir;
+		void mediaVersion.n;
+		void onAirSceneId();
+		void studio.programSceneSnapshot;
+		if (sessionId) untrack(() => void syncLiveLyrics());
 	});
 	let settingsPage = $state<'general' | 'output' | 'about'>('general');
 	let helpSection = $state<HelpSection>('getting-started');
@@ -159,6 +161,7 @@
 			if (document.hidden) return;
 			void checkForUpdate(true);
 			void refreshPublicDestinations();
+			retryLiveSubtitles();
 		};
 		window.addEventListener('focus', checkWhenVisible);
 		window.addEventListener('online', checkWhenVisible);
@@ -243,7 +246,10 @@
 		}, 1000);
 		void heartbeatStudio();
 		const heartbeat = setInterval(() => void heartbeatStudio(), 60_000);
-		const publicEndCheck = setInterval(() => void checkPublicBroadcastEnd(), 5_000);
+		const publicEndCheck = setInterval(() => {
+			void checkPublicBroadcastEnd().then(() => retryPublicBroadcast());
+			retryLiveSubtitles();
+		}, 5_000);
 		if (liveSession.pairingCode) void refreshSessions();
 		return () => {
 			stopMenuListener?.();

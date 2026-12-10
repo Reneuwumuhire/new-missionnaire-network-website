@@ -42,6 +42,7 @@ export function loadSrt(text: string, fileName: string): number {
 	lyrics.fileName = fileName;
 	lyrics.srtText = text;
 	lyrics.anchorEpochMs = null;
+	lyrics.followLayerId = null;
 	lyrics.offsetMs = 0;
 	return cues.length;
 }

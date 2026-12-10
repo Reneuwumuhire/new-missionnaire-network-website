@@ -84,7 +84,7 @@ function validSubtitleUpload(key?: string | null, url?: string | null): boolean 
 	}
 }
 
-export async function POST({ request, url }) {
+export async function POST({ request, url, fetch }) {
 	const serverReceivedAtMs = Date.now();
 	const parsed = studioLiveBody.safeParse(await request.json().catch(() => null));
 	if (!parsed.success) error(400, 'Invalid Studio request');
@@ -191,6 +191,28 @@ export async function POST({ request, url }) {
 		});
 	}
 	if (!body.sessionId) throw error(400, 'sessionId required');
+	if (body.action === 'load-subtitles') {
+		const session = await getScheduledLiveById(body.sessionId);
+		if (!session || (session.is_test && session.created_by !== operator.email)) {
+			throw error(404, 'Session not found');
+		}
+		const key = session.subtitle_srt_s3_key;
+		const subtitleUrl = session.subtitle_srt_url;
+		if (!validSubtitleUpload(key, subtitleUrl)) throw error(404, 'No scheduled SRT file');
+		const upstream = await fetch(subtitleUrl!, { redirect: 'error' });
+		if (!upstream.ok) throw error(502, 'Subtitle file unavailable');
+		const maxSize = 2 * 1024 * 1024;
+		if (Number(upstream.headers.get('content-length')) > maxSize)
+			throw error(413, 'Subtitle file is too large');
+		const buffer = await upstream.arrayBuffer();
+		if (buffer.byteLength > maxSize) throw error(413, 'Subtitle file is too large');
+		return Response.json({
+			text: new TextDecoder().decode(buffer),
+			url: subtitleUrl,
+			key,
+			filename: session.subtitle_filename || 'studio.srt'
+		});
+	}
 	if (body.action === 'workflow') {
 		const session = await getScheduledLiveById(body.sessionId);
 		if (!session || (session.is_test && session.created_by !== operator.email)) {
@@ -210,7 +232,7 @@ export async function POST({ request, url }) {
 		return Response.json({ ok: true });
 	}
 	if (body.action === 'attach-subtitles') {
-		const current = await getBroadcastAdminState();
+		const current = await getBroadcastAdminState(true);
 		if (current.is_test && current.started_by !== operator.email) error(404, 'Session not found');
 		if (!current.is_live || current.scheduled_live_id !== body.sessionId) {
 			throw error(409, 'This session is not live');
@@ -218,29 +240,40 @@ export async function POST({ request, url }) {
 		if (!validSubtitleUpload(body.subtitleKey, body.subtitleUrl)) {
 			throw error(400, 'Invalid subtitle upload');
 		}
-		await updateStudioLiveSubtitles(body.sessionId, {
-			subtitle_srt_url: body.subtitleUrl!,
-			subtitle_srt_s3_key: body.subtitleKey!,
-			subtitle_filename: body.subtitleFilename?.slice(0, 255) || 'studio.srt',
-			subtitle_anchor_epoch_ms: null,
-			subtitle_offset_ms: 0
-		});
-		await setBroadcastAdminState({
-			subtitle_srt_url: body.subtitleUrl!,
-			subtitle_srt_s3_key: body.subtitleKey!,
-			subtitle_anchor_epoch_ms: null,
-			subtitle_offset_ms: 0,
-			subtitle_paused_position_ms: null
-		});
+		if (current.subtitle_srt_s3_key === body.subtitleKey) return Response.json({ ok: true });
+		if (
+			!(await updateStudioLiveSubtitles(body.sessionId, {
+				subtitle_srt_url: body.subtitleUrl!,
+				subtitle_srt_s3_key: body.subtitleKey!,
+				subtitle_filename: body.subtitleFilename?.slice(0, 255) || 'studio.srt',
+				subtitle_anchor_epoch_ms: null,
+				subtitle_offset_ms: 0
+			}))
+		)
+			throw error(409, 'This session is no longer live');
+		if (
+			!(await setBroadcastAdminState(
+				{
+					subtitle_srt_url: body.subtitleUrl!,
+					subtitle_srt_s3_key: body.subtitleKey!,
+					subtitle_anchor_epoch_ms: null,
+					subtitle_offset_ms: 0,
+					subtitle_paused_position_ms: null
+				},
+				{ is_live: true, scheduled_live_id: body.sessionId, started_at: current.started_at }
+			))
+		)
+			throw error(409, 'This session is no longer live');
 		return Response.json({ ok: true });
 	}
 	if (body.action === 'hide-subtitles') {
-		const current = await getBroadcastAdminState();
+		const current = await getBroadcastAdminState(true);
 		if (current.is_test && current.started_by !== operator.email) error(404, 'Session not found');
 		if (!current.is_live || current.scheduled_live_id !== body.sessionId) {
 			throw error(409, 'This session is not live');
 		}
-		await updateStudioLiveSubtitles(body.sessionId, { subtitle_anchor_epoch_ms: null });
+		if (!(await updateStudioLiveSubtitles(body.sessionId, { subtitle_anchor_epoch_ms: null })))
+			throw error(409, 'This session is no longer live');
 		const timeline = current.subtitle_timeline.slice(-199);
 		const active = timeline.at(-1);
 		const requestedEnd = Number(body.atEpochMs ?? Date.now());
@@ -248,16 +281,23 @@ export async function POST({ request, url }) {
 			Number.isFinite(requestedEnd) && Math.abs(requestedEnd - Date.now()) <= 60_000
 				? requestedEnd
 				: Date.now();
-		if (active && active.toEpochMs === null) active.toEpochMs = endedAt;
-		await setBroadcastAdminState({
-			subtitle_anchor_epoch_ms: null,
-			subtitle_paused_position_ms: null,
-			subtitle_timeline: timeline
-		});
+		if (active && active.toEpochMs === null)
+			active.toEpochMs = Math.max(active.fromEpochMs, endedAt);
+		if (
+			!(await setBroadcastAdminState(
+				{
+					subtitle_anchor_epoch_ms: null,
+					subtitle_paused_position_ms: null,
+					subtitle_timeline: timeline
+				},
+				{ is_live: true, scheduled_live_id: body.sessionId, started_at: current.started_at }
+			))
+		)
+			throw error(409, 'This session is no longer live');
 		return Response.json({ ok: true });
 	}
 	if (body.action === 'sync-subtitles') {
-		const current = await getBroadcastAdminState();
+		const current = await getBroadcastAdminState(true);
 		if (current.is_test && current.started_by !== operator.email) error(404, 'Session not found');
 		if (!current.is_live || current.scheduled_live_id !== body.sessionId) {
 			throw error(409, 'This session is not live');
@@ -286,7 +326,8 @@ export async function POST({ request, url }) {
 		const pausedPositionMs = paused ? Math.max(0, Math.round(positionMs + offsetMs)) : null;
 		const timeline = current.subtitle_timeline.slice(-199);
 		const previous = timeline.at(-1);
-		if (previous && previous.toEpochMs === null) previous.toEpochMs = clickedAt;
+		if (previous && previous.toEpochMs === null)
+			previous.toEpochMs = Math.max(previous.fromEpochMs, clickedAt);
 		timeline.push({
 			fromEpochMs: clickedAt,
 			toEpochMs: null,
@@ -295,30 +336,39 @@ export async function POST({ request, url }) {
 			offsetMs: Math.round(offsetMs),
 			pausedPositionMs
 		});
-		await updateStudioLiveSubtitles(body.sessionId, {
-			...(attached
-				? {
-						subtitle_srt_url: body.subtitleUrl!,
-						subtitle_srt_s3_key: body.subtitleKey!,
-						subtitle_filename: body.subtitleFilename?.slice(0, 255) || 'studio.srt'
-					}
-				: {}),
-			subtitle_anchor_epoch_ms: anchorEpochMs,
-			subtitle_offset_ms: Math.round(offsetMs)
-		});
+		if (
+			!(await updateStudioLiveSubtitles(body.sessionId, {
+				...(attached
+					? {
+							subtitle_srt_url: body.subtitleUrl!,
+							subtitle_srt_s3_key: body.subtitleKey!,
+							subtitle_filename: body.subtitleFilename?.slice(0, 255) || 'studio.srt'
+						}
+					: {}),
+				subtitle_anchor_epoch_ms: anchorEpochMs,
+				subtitle_offset_ms: Math.round(offsetMs)
+			}))
+		)
+			throw error(409, 'This session is no longer live');
 		// Make the proxy lookup valid before exposing the key to listeners.
-		await setBroadcastAdminState({
-			...(attached
-				? {
-						subtitle_srt_url: body.subtitleUrl!,
-						subtitle_srt_s3_key: body.subtitleKey!
-					}
-				: {}),
-			subtitle_anchor_epoch_ms: anchorEpochMs,
-			subtitle_offset_ms: Math.round(offsetMs),
-			subtitle_paused_position_ms: pausedPositionMs,
-			subtitle_timeline: timeline
-		});
+		if (
+			!(await setBroadcastAdminState(
+				{
+					...(attached
+						? {
+								subtitle_srt_url: body.subtitleUrl!,
+								subtitle_srt_s3_key: body.subtitleKey!
+							}
+						: {}),
+					subtitle_anchor_epoch_ms: anchorEpochMs,
+					subtitle_offset_ms: Math.round(offsetMs),
+					subtitle_paused_position_ms: pausedPositionMs,
+					subtitle_timeline: timeline
+				},
+				{ is_live: true, scheduled_live_id: body.sessionId, started_at: current.started_at }
+			))
+		)
+			throw error(409, 'This session is no longer live');
 		return Response.json({ ok: true, anchorEpochMs, offsetMs, pausedPositionMs });
 	}
 	if (body.action === 'session-status' || body.action === 'start' || body.action === 'end') {

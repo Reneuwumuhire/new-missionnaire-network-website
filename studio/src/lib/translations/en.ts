@@ -218,6 +218,9 @@ const en = {
 	'controls.publicEnded': 'Ended',
 	'controls.publicUnconfirmed':
 		'Studio could not confirm the change. Check the destination and retry.',
+	'controls.publicAutoRetry': 'Reconnecting automatically…',
+	'controls.publicAutoRetryHint':
+		'Studio will retry pending destinations while keeping connected outputs running.',
 	'controls.retryPublicStart': 'Retry going live',
 	'controls.retryPublicEnd': 'Retry ending broadcast',
 	'controls.endPublic': 'End broadcast',
@@ -233,10 +236,8 @@ const en = {
 		'Stop feeding the held destinations. The main stream keeps running. YouTube ends its own broadcast in Studio.',
 	'controls.openYouTube': 'Open YouTube Studio',
 	'controls.openYouTubeHint': 'Check the YouTube broadcast, preview signal and stream health.',
-	'error.missionnaireAudioUnreachable':
-		'Could not check the Missionnaire audio server. Try Go Live again.',
-	'error.missionnaireAudioMissing':
-		'Missionnaire is waiting for audio. Keep the preview running and try Go Live when the admin monitor receives audio.',
+	'error.missionnaireAudioUnreachable': 'Could not check the Missionnaire audio server.',
+	'error.missionnaireAudioMissing': 'Missionnaire is waiting for audio. Keep the preview running.',
 
 	// ── Preflight ────────────────────────────────────────────────
 	'preflight.title': 'Broadcast preflight',
@@ -297,6 +298,11 @@ const en = {
 
 	// ── Lyrics ──────────────────────────────────────────────────
 	'lyrics.upNext': 'Up next',
+	'lyrics.websiteUpdating': 'Synchronizing website subtitles…',
+	'lyrics.websiteSynced': 'Website subtitles synced',
+	'lyrics.websiteRetrying': 'Website subtitles reconnecting automatically…',
+	'lyrics.websiteWaiting': 'Website subtitles ready — waiting for timing',
+	'lyrics.useScheduled': 'Use scheduled SRT',
 	'lyrics.onAir': 'On air',
 	'lyrics.shown': 'Shown',
 	'lyrics.hidden': 'Hidden',

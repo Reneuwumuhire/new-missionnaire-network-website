@@ -33,7 +33,7 @@ export async function reconcilePublicDestination({
 
 	const initial = await check();
 	if (publicDestinationReady(initial, ending)) return true;
-	if (initial === 'unknown' || !canChange()) return false;
+	if (initial === 'unknown' || (!ending && initial === 'ended') || !canChange()) return false;
 	try {
 		await change();
 	} catch (error) {

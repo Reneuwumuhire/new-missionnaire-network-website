@@ -30,6 +30,8 @@ pub struct Target {
 	/// Full ingest URL including the stream key, e.g.
 	/// `rtmp://a.rtmp.youtube.com/live2/xxxx-xxxx`.
 	pub url: String,
+	#[serde(default)]
+	pub audio_only: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -437,7 +439,7 @@ impl Encoder {
 		}
 		let outputs = |hub: &Arc<PacketHub>| {
 			cfg.targets.iter().enumerate().map(|(index, target)| {
-				hub.start(app.clone(), &bin, target.url.clone(), group.to_owned(), run_id, index)
+				hub.start(app.clone(), &bin, target.url.clone(), target.audio_only && cfg.has_audio, group.to_owned(), run_id, index)
 			}).collect()
 		};
 		if group == "held" {
@@ -447,7 +449,7 @@ impl Encoder {
 				return Err("Impossible de démarrer les destinations en attente".into());
 			}
 			run.held = outputs(hub);
-			return Ok((redact(&publish_args(&cfg.targets[0].url)), None, run_id));
+			return Ok((redact(&publish_args(&cfg.targets[0].url, cfg.targets[0].audio_only && cfg.has_audio)), None, run_id));
 		}
 		if !matches!(group, "main" | "recording") || running.is_some() {
 			return Err("Cette diffusion est déjà en cours".into());
@@ -716,7 +718,7 @@ mod tests {
 			container: "webm".into(),
 			targets: targets
 				.iter()
-				.map(|u| Target { name: "t".into(), url: (*u).into() })
+				.map(|u| Target { name: "t".into(), url: (*u).into(), audio_only: false })
 				.collect(),
 			fps: 30,
 			#[cfg(windows)]
@@ -849,7 +851,7 @@ mod tests {
 
 	#[test]
 	fn publisher_remuxes_with_a_network_timeout() {
-		let args = publish_args("rtmp://localhost:1935/live/obs");
+		let args = publish_args("rtmp://localhost:1935/live/obs", false);
 		assert!(args.windows(2).any(|pair| pair == ["-c", "copy"]));
 		assert!(args.windows(2).any(|pair| pair == ["-rw_timeout", "4000000"]));
 		assert_eq!(&args[args.len() - 3..], ["-f", "flv", "rtmp://localhost:1935/live/obs"]);
@@ -941,7 +943,7 @@ mod tests {
 
 	#[test]
 	fn redact_hides_stream_keys() {
-		let args = publish_args("rtmps://a.rtmp.youtube.com/live2/abcd-efgh");
+		let args = publish_args("rtmps://a.rtmp.youtube.com/live2/abcd-efgh", false);
 		let shown = redact(&args).join(" ");
 		assert!(!shown.contains("abcd-efgh"));
 		assert!(shown.contains("a.rtmp.youtube.com/live2/***"));

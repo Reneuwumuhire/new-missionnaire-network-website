@@ -10,6 +10,23 @@ import {
 } from './live-session.svelte';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+const { listeners } = vi.hoisted(() => ({
+	listeners: new Map<string, (event: { payload: unknown }) => void>()
+}));
+vi.mock('@tauri-apps/api/event', () => ({
+	listen: async (name: string, listener: (event: { payload: unknown }) => void) => {
+		listeners.set(name, listener);
+		return () => listeners.delete(name);
+	}
+}));
+import {
+	broadcast,
+	goLivePublic,
+	retryPublicBroadcast,
+	startBroadcast,
+	stopBroadcast
+} from './broadcast.svelte';
+import { studio } from './state.svelte';
 
 const service: LiveSession = {
 	_id: '0123456789abcdef01234567',
@@ -120,4 +137,135 @@ it('accepts provider confirmation after the request times out', async () => {
 	timeoutAfterChange = 'end';
 	await endSelectedSession();
 	expect(liveSession.publicRun).toBeNull();
+});
+
+it('waits for missing audio and retries without restarting YouTube', async () => {
+	const original = vi.mocked(invoke).getMockImplementation()!;
+	let sourceActive = false;
+	vi.mocked(invoke).mockImplementation(async (command, args) => {
+		if (JSON.parse((args as { body: string }).body).action === 'audio-status') {
+			return JSON.stringify({ reachable: true, sourceActive });
+		}
+		return original(command, args);
+	});
+	await startPublicDestinations(() => true);
+	expect(liveSession.publicDestinations.missionnaire.status).toBe('off');
+	expect(liveSession.publicDestinations.missionnaire.error).toBeTruthy();
+	expect(liveSession.publicDestinations.youtube.status).toBe('live');
+	expect(actions).not.toContain('start');
+	sourceActive = true;
+	await startPublicDestinations(() => true);
+	expect(liveSession.publicDestinations.missionnaire.status).toBe('live');
+	expect(actions.filter((action) => action === 'go-live')).toHaveLength(1);
+	expect(actions.filter((action) => action === 'start')).toHaveLength(1);
+});
+
+it('does not reopen an ended service', async () => {
+	missionnaire = 'ended';
+	youtube = 'complete';
+	await startPublicDestinations(() => true);
+	expect(actions).not.toContain('start');
+	expect(actions).not.toContain('go-live');
+});
+
+it('never changes destinations after stop invalidates the operation', async () => {
+	await startPublicDestinations(() => false);
+	expect(actions).not.toContain('start');
+	expect(actions).not.toContain('go-live');
+});
+
+it('automatically retries a pending public start with backoff, then stops retrying on operator stop', async () => {
+	class Capture extends EventTarget {
+		static isTypeSupported = () => true;
+		state = 'inactive';
+		start() {
+			this.state = 'recording';
+		}
+		stop() {
+			this.state = 'inactive';
+			this.dispatchEvent(new Event('stop'));
+		}
+	}
+	vi.stubGlobal('MediaRecorder', Capture);
+	const previousDestinations = studio.destinations;
+	const previousRecordingMode = studio.settings.recordingMode;
+	const previousSessions = liveSession.sessions;
+	const original = vi.mocked(invoke).getMockImplementation()!;
+	let sourceActive = false;
+	liveSession.publicRun = null;
+	liveSession.sessions = [service];
+	studio.settings.recordingMode = 'off';
+	studio.destinations = [
+		{
+			id: 'radio',
+			name: 'Missionnaire',
+			url: 'rtmp://localhost/live',
+			key: 'radio',
+			enabled: true,
+			platform: 'missionnaire',
+			managed: true,
+			hold: false
+		},
+		{
+			id: 'youtube',
+			name: 'YouTube',
+			url: 'rtmp://youtube/live',
+			key: 'video',
+			enabled: true,
+			platform: 'youtube',
+			managed: true,
+			hold: false
+		}
+	];
+	vi.mocked(invoke).mockImplementation(async (command, args) => {
+		if (command === 'start_stream') return { runId: 1, command: [], localRecordingPath: null };
+		if (command !== 'studio_live_post' && command !== 'studio_youtube_post') return undefined;
+		if (JSON.parse((args as { body: string }).body).action === 'audio-status') {
+			return JSON.stringify({ reachable: true, sourceActive });
+		}
+		return original(command, args);
+	});
+	try {
+		const canvas = {
+			captureStream: () => ({ getVideoTracks: () => [{ stop: vi.fn() }], addTrack: vi.fn() })
+		};
+		await startBroadcast(canvas as never, {} as MediaStreamTrack);
+		expect(
+			vi.mocked(invoke).mock.calls.find(([command]) => command === 'start_stream')?.[1]
+		).toMatchObject({
+			config: { targets: [{ audio_only: true }, { audio_only: false }] }
+		});
+		listeners.get('stream://target')?.({
+			payload: { group: 'main', runId: 1, index: 1, state: 'live', reason: '' }
+		});
+		expect(broadcast.phase).toBe('live');
+		await retryPublicBroadcast(Date.now() + 60_000);
+		expect(actions).not.toContain('go-live');
+		await goLivePublic();
+		expect(broadcast.publicAutoRetry).toBe(true);
+		expect(actions.filter((action) => action === 'go-live')).toHaveLength(1);
+		expect(actions).not.toContain('start');
+		const beforeRetry = actions.length;
+		await retryPublicBroadcast(Date.now());
+		expect(actions).toHaveLength(beforeRetry);
+		sourceActive = true;
+		await retryPublicBroadcast(Date.now() + 6_000);
+		expect(actions.filter((action) => action === 'start')).toHaveLength(1);
+		expect(actions.filter((action) => action === 'go-live')).toHaveLength(1);
+		expect(liveSession.publicDestinations.missionnaire.status).toBe('live');
+		expect(
+			vi.mocked(invoke).mock.calls.filter(([command]) => command === 'start_stream')
+		).toHaveLength(1);
+		await stopBroadcast();
+		expect(broadcast.publicAutoRetry).toBe(false);
+		const stopped = actions.length;
+		await retryPublicBroadcast(Date.now() + 60_000);
+		expect(actions).toHaveLength(stopped);
+	} finally {
+		await stopBroadcast();
+		studio.destinations = previousDestinations;
+		studio.settings.recordingMode = previousRecordingMode;
+		liveSession.sessions = previousSessions;
+		vi.unstubAllGlobals();
+	}
 });

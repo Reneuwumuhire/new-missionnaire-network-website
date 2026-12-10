@@ -6,7 +6,8 @@
 import { browser } from '$app/environment';
 import { writable, type Readable } from 'svelte/store';
 
-export const AUDIO_CACHE_NAME = 'audio-cache-v1';
+import { AUDIO_CACHE_NAME, validCachedAudio } from '$lib/utils/audioCachePolicy';
+export { AUDIO_CACHE_NAME };
 
 // ── Reactive set of cached audio URLs ─────────────────────────────
 // Subscribers receive a Set<string> of every URL currently stored in
@@ -128,7 +129,7 @@ export async function isCached(url: string): Promise<boolean> {
 	try {
 		const cache = await caches.open(AUDIO_CACHE_NAME);
 		const match = await cache.match(url, { ignoreSearch: false, ignoreVary: true });
-		return !!match;
+		return !!match && validCachedAudio(match);
 	} catch {
 		return false;
 	}
@@ -166,6 +167,22 @@ export async function getCacheSize(): Promise<string> {
 		return formatBytes(total);
 	} catch {
 		return '0 B';
+	}
+}
+
+/** Evict just the failed track, retaining all other offline downloads. */
+export async function evictCachedAudio(url: string): Promise<void> {
+	if (!browser || typeof caches === 'undefined' || !url) return;
+	try {
+		const cache = await caches.open(AUDIO_CACHE_NAME);
+		await cache.delete(url, { ignoreVary: true });
+		cachedUrlsInternal.update((entries) => {
+			const updated = new Set(entries);
+			updated.delete(url);
+			return updated;
+		});
+	} catch {
+		// An unavailable cache must not prevent a network playback retry.
 	}
 }
 
