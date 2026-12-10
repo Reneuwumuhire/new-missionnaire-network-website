@@ -17,12 +17,21 @@
 		expandedText = false;
 	});
 	const occurrenceHref = (occurrence: number) => {
-		const params = new URLSearchParams(page.url.searchParams);
+		const params = new URLSearchParams(page.url.searchParams.toString());
 		params.set('occurrence', String(occurrence));
 		return `${page.url.pathname}?${params}`;
 	};
 	let pdfUrl = $derived(
 		`/api/library/${data.result.type}/${data.result.id}/pdf?${page.url.searchParams}`
+	);
+	let backHref = $derived(
+		data.result.type === 'transcriptions' && page.url.searchParams.get('catalog') === 'ewald-frank'
+			? `/ewald-frank/predications?${new URLSearchParams({ search: data.query })}#frank-transcripts`
+			: libraryHref({
+					q: data.query,
+					match: data.mode,
+					language: page.url.searchParams.get('language') || ''
+				})
 	);
 	afterNavigate(() => {
 		if (data.pages.length) return;
@@ -35,11 +44,7 @@
 	<div class="max-w-4xl mx-auto">
 		<a
 			class="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
-			href={libraryHref({
-				q: data.query,
-				match: data.mode,
-				language: page.url.searchParams.get('language') || ''
-			})}>{$t('reader.back')}</a
+			href={backHref}>{$t('reader.back')}</a
 		>
 		<p class="text-xs uppercase tracking-widest text-stone-500 mt-5">
 			{$t(`search.${data.result.type}`)}{#if data.result.author}

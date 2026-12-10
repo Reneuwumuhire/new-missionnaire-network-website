@@ -13,6 +13,7 @@
 	import BsX from 'svelte-icons-pack/bs/BsX';
 	import BsArrowUp from 'svelte-icons-pack/bs/BsArrowUp';
 	import BsArrowDown from 'svelte-icons-pack/bs/BsArrowDown';
+	import SermonCatalogNav from '$lib/components/SermonCatalogNav.svelte';
 	import SermonTableItem from '$lib/components/SermonTableItem.svelte';
 	import IoPlayCircle from 'svelte-icons-pack/io/IoPlayCircle';
 	import { createPlayableSermon } from '../../utils/audioPlayback';
@@ -418,14 +419,13 @@
 		}
 	});
 
-	function handleAuthorChange(author: string) {
-		const params = new URLSearchParams(page.url.searchParams);
-		if (author === BRANHAM_AUTHOR) params.delete('author');
-		else params.set('author', author);
+	function catalogHref(author: string) {
+		const params = new URLSearchParams(page.url.searchParams.toString());
+		params.set('author', author);
 		if ((author === 'Retransmissions') !== (currentAuthor === 'Retransmissions'))
 			params.delete('year');
 		params.set('page', '1');
-		goto(`?${params.toString()}`);
+		return `?${params.toString()}`;
 	}
 
 	function handleAlphaChange(letter: string) {
@@ -484,68 +484,11 @@
      load — the root layout renders the single canonical tag set ($lib/seo). -->
 
 <div class="w-full max-w-6xl mx-auto px-4 pt-0 pb-8 md:px-6">
-	<a
-		href="/ewald-frank/predications"
-		class="mb-3 inline-flex min-h-11 items-center text-sm font-semibold text-stone-700 underline decoration-stone-300 underline-offset-4 hover:decoration-missionnaire"
-	>
-		{$t('ewald.sermons')}
-	</a>
-	<!-- Content-type tabs: Branham sermons vs recorded live broadcasts.
-	     Page identity now lives in the layout's compact band; the video
-	     cross-link sits beside the tabs instead of a second header. -->
-	<div class="mb-4 md:mb-5 flex items-center justify-between gap-3 border-b border-stone-200/60">
-		<div class="flex items-center gap-0" role="tablist" aria-label={$t('predications.contentType')}>
-			<button
-				role="tab"
-				aria-selected={currentAuthor !== 'Retransmissions'}
-				class="px-4 md:px-6 py-3 min-h-11 text-[12px] md:text-[13px] font-bold uppercase tracking-[0.15em] font-body border-b-2 -mb-px transition-colors {currentAuthor !==
-				'Retransmissions'
-					? 'border-missionnaire text-missionnaire'
-					: 'border-transparent text-stone-400 hover:text-stone-600'}"
-				aria-label={BRANHAM_AUTHOR}
-				onclick={() => handleAuthorChange(BRANHAM_AUTHOR)}
-			>
-				<span class="md:hidden">W.M Branham</span>
-				<span class="hidden md:inline">{BRANHAM_AUTHOR}</span>
-			</button>
-			<button
-				role="tab"
-				aria-selected={currentAuthor === 'Retransmissions'}
-				class="px-4 md:px-6 py-3 min-h-11 text-[12px] md:text-[13px] font-bold uppercase tracking-[0.15em] font-body border-b-2 -mb-px transition-colors {currentAuthor ===
-				'Retransmissions'
-					? 'border-missionnaire text-missionnaire'
-					: 'border-transparent text-stone-400 hover:text-stone-600'}"
-				onclick={() => handleAuthorChange('Retransmissions')}
-			>
-				{$t('misc.retransmissionBadge')}s
-			</button>
-		</div>
-		<a
-			href="/videos"
-			class="inline-flex shrink-0 items-center gap-2 text-[10px] md:text-[11px] font-semibold text-stone-400 hover:text-missionnaire uppercase tracking-[0.15em] font-body transition-all duration-200 hover:translate-x-0.5"
-		>
-			<svg
-				width="14"
-				height="14"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				aria-hidden="true"
-				><polygon points="23 7 16 12 23 17 23 7" /><rect
-					x="1"
-					y="5"
-					width="15"
-					height="14"
-					rx="2"
-					ry="2"
-				/></svg
-			>
-			{$t('predications.watchVideo')} →
-		</a>
-	</div>
+	<SermonCatalogNav
+		active={currentAuthor === 'Retransmissions' ? 'retransmissions' : 'branham'}
+		retransmissionsHref={catalogHref('Retransmissions')}
+		branhamHref={catalogHref(BRANHAM_AUTHOR)}
+	/>
 
 	<!-- One compact control row: mobile search, active filters, and actions. -->
 	<div class="mt-3 mb-3 flex flex-wrap items-center gap-2 md:mb-4">

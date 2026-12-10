@@ -54,7 +54,11 @@ export function currentIndexedAssets(urls: unknown) {
 	};
 }
 
-function indexedParts(urls: unknown, f: LibraryFilters, reader = false) {
+export function indexedParts(
+	urls: unknown,
+	f: Pick<LibraryFilters, 'q' | 'match'>,
+	reader = false
+) {
 	const assets = currentIndexedAssets(urls);
 	if (reader)
 		return {

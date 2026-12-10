@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
 	literalSearch,
+	literalSearchTerms,
 	objectIdString,
 	pageLimit,
 	pageNumber as pageSchema,
@@ -79,12 +80,12 @@ export async function getCollection(
 	skip: number,
 	limit: number,
 	filter?: string,
-	search?: string
+	search?: string | string[]
 ): Promise<YoutubeVideo[]> {
 	z.enum(['videos', 'audios']).parse(collection_name);
 	z.int().min(0).parse(skip);
 	z.int().min(1).max(1000).parse(limit);
-	const pattern = literalSearch.optional().parse(search);
+	const patterns = literalSearchTerms.parse(search ?? '');
 
 	try {
 		const db = await getDb();
@@ -92,7 +93,7 @@ export async function getCollection(
 		const conditions: Filter<Document>[] = [];
 
 		// Add search condition if provided
-		if (pattern) {
+		for (const pattern of patterns) {
 			conditions.push({
 				$or: [
 					{ title: { $regex: pattern, $options: 'i' } },

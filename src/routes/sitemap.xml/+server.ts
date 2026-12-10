@@ -126,7 +126,7 @@ export async function GET() {
 		'/ewald-frank',
 		'/ewald-frank/predications',
 		'/predications',
-		'/predications?author=Retransmissions',
+		'/predications?author=William%20Marrion%20Branham',
 		'/musique',
 		'/musique/instrumental',
 		'/musique/videos',

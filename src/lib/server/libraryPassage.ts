@@ -55,7 +55,8 @@ export async function readLibraryPassage(
 	database?: Db
 ) {
 	const { row, parts, filters, asset } = await loadLibrarySource(type, id, params, database);
-	if (filters.q.length < 2) error(400, 'A search phrase is required');
+	if (!filters.q || (type !== 'transcriptions' && filters.q.length < 2))
+		error(400, 'A search phrase is required');
 	const { text, spans, matches } = passageOccurrences(parts, filters.q, filters.match);
 	if (!matches.length) error(404, 'This passage is no longer available');
 	const occurrence = Number(params.get('occurrence') || '1');
