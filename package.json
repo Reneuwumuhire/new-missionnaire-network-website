@@ -67,7 +67,7 @@
 		"overrides": {
 			"@mapbox/node-pre-gyp>tar": "8.0.5",
 			"cookie": "^2.0.1",
-			"eslint>cross-spawn": "7.1.0",
+			"eslint>cross-spawn": "7.1.1",
 			"geoip-country>ip-address": "10.3.1",
 			"undici": "7.30.2",
 			"postcss-selector-parser": "7.1.6",
@@ -90,7 +90,7 @@
 		"client-zip": "^2.5.0",
 		"geoip-country": "5.0.202611250539",
 		"hls.js": "^1.6.16",
-		"mongodb": "^6.8.0",
+		"mongodb": "^7.8.0",
 		"pdfjs-dist": "^6.3.289",
 		"sharp": "^0.35.5",
 		"svelte-icons-pack": "^2.1.0",
