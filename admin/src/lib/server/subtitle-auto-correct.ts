@@ -20,9 +20,8 @@ async function pdfForLive(live: ScheduledLive): Promise<{ key: string; id: strin
 	if (!recording) recording = await db.collection('recordings').findOne({ title: live.title });
 	if (!recording || recording.transcript_pdf_id === 'none') return null;
 	const pdf = await getTranscriptPdfForRecording({
-		transcript_pdf_id: recording.transcript_pdf_id,
-		source_video_id: recording.source_video_id,
-		started_at: recording.started_at
+		_id: recording._id,
+		transcript_pdf_id: recording.transcript_pdf_id
 	});
 	return pdf?.s3Key?.startsWith('pdf/') ? { key: pdf.s3Key, id: pdf._id } : null;
 }

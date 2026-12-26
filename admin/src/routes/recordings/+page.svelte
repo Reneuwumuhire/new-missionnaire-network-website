@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pdfDate, recordingDate } from '$lib/recording-pdf';
 	import TranscriptPdfField from '$lib/components/TranscriptPdfField.svelte';
 	import TranscriptPdfCard from '$lib/components/TranscriptPdfCard.svelte';
 	import { onMount, onDestroy, tick, untrack } from 'svelte';
@@ -413,6 +414,7 @@
 	let recDraftTitle = $state<string>('');
 	let recDraftDescription = $state<string>('');
 	let recDraftYoutubeUrl = $state<string>('');
+	let duplicateTitle = $state<string | null>(null);
 	let recYoutubeError = $state<string | null>(null);
 	let recThumbnailFile = $state<File | null>(null);
 	let recThumbnailPreviewUrl = $state<string | null>(null);
@@ -627,6 +629,48 @@
 		uploadThumbnailPreviewUrl = URL.createObjectURL(file);
 	}
 
+	function confirmDuplicate(title: string) {
+		return confirmDialog.ask({
+			title: $t('recordings.guard.duplicate'),
+			message: $t('recordings.guard.link', { title }),
+			confirmLabel: $t('recordings.guard.continue'),
+			cancelLabel: $t('recordings.common.cancel'),
+			tone: 'warning'
+		});
+	}
+
+	async function saveWithVideoCheck(
+		url: string,
+		method: 'PATCH' | 'POST',
+		body: Record<string, unknown>
+	) {
+		const send = () => fetch(url, {
+			method,
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(body)
+		});
+		const response = await send();
+		if (response.status !== 409) return response;
+		const conflict = await response.clone().json().catch(() => null);
+		if (!conflict?.duplicate || !conflict.videoId) return response;
+		if (!(await confirmDuplicate(conflict.duplicate))) return null;
+		body.confirmed_video_id = conflict.videoId;
+		return send();
+	}
+
+	async function confirmPdfDate(file: File, rec: Recording) {
+		const date = pdfDate(file.name);
+		const expected = recordingDate(recDraftTitle, rec.started_at);
+		if (!date || date === expected) return true;
+		return confirmDialog.ask({
+			title: $t('recordings.guard.date'),
+			message: $t('recordings.guard.mismatch', { date, expected }),
+			confirmLabel: $t('recordings.guard.continue'),
+			cancelLabel: $t('recordings.common.cancel'),
+			tone: 'warning'
+		});
+	}
+
 	async function submitUpload() {
 		if (uploadSaving) return;
 		uploadError = null;
@@ -690,19 +734,16 @@
 			}
 
 			// 2. Create the recording doc (status 'uploading').
-			const createRes = await fetch('/api/recordings/upload/create', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					title: uploadTitle.trim(),
-					started_at: startedAt.toISOString(),
-					description: uploadDescription.trim() || null,
-					youtube_url: uploadYoutubeUrl.trim() || null,
-					thumbnail_url,
-					thumbnail_s3_key,
-					scheduled_live_id: uploadScheduledLive?._id ?? null
-				})
+			const createRes = await saveWithVideoCheck('/api/recordings/upload/create', 'POST', {
+				title: uploadTitle.trim(),
+				started_at: startedAt.toISOString(),
+				description: uploadDescription.trim() || null,
+				youtube_url: uploadYoutubeUrl.trim() || null,
+				thumbnail_url,
+				thumbnail_s3_key,
+				scheduled_live_id: uploadScheduledLive?._id ?? null
 			});
+			if (!createRes) return;
 			if (!createRes.ok) {
 				const msg =
 					(await createRes.text()) || $t('recordings.error.http', { status: createRes.status });
@@ -823,6 +864,7 @@
 		recPdfFile = null;
 		recPdfError = null;
 		recPdfUploadPct = null;
+		duplicateTitle = null;
 		recExistingTranscript = null;
 		recTranscriptLoading = false;
 		recPdfMode = 'add';
@@ -1250,9 +1292,10 @@
 		try {
 			const res = await fetch(`/api/recordings/${id}/transcript`);
 			if (!res.ok) return;
-			const body = (await res.json()) as { data: RecordingTranscript | null };
+			const body = (await res.json()) as { data: RecordingTranscript | null; duplicate: string | null };
 			if (editingRecordingId === id) {
 				recExistingTranscript = body.data;
+				duplicateTitle = body.duplicate;
 			}
 		} catch {
 			// Non-blocking convenience lookup; saving still works without it.
@@ -1261,10 +1304,7 @@
 		}
 	}
 
-	/** Detach the transcript PDF from the recording being edited. Stores the
-	 *  'none' sentinel so the date-based auto-match (which is how a wrong
-	 *  same-day PDF gets attached) doesn't simply re-attach it. The PDF file
-	 *  itself stays in the library — only the link to this recording goes. */
+	/** Detach without deleting the library file. */
 	async function detachRecordingTranscript() {
 		const id = editingRecordingId;
 		if (!id || !recExistingTranscript) return;
@@ -1323,7 +1363,7 @@
 
 	async function uploadRecordingTranscript(rec: Recording): Promise<boolean> {
 		if (!recPdfFile) return true;
-		const hasYoutubeLink = Boolean(recDraftYoutubeUrl.trim() || rec.source_video_id);
+		const hasYoutubeLink = Boolean(recDraftYoutubeUrl.trim());
 		if (!hasYoutubeLink) {
 			recPdfError = $t('recordings.error.youtubeRequiredForPdf');
 			return false;
@@ -1369,6 +1409,7 @@
 				s3Key,
 				s3Url,
 				size: recPdfFile.size,
+				confirmedDate: recordingDate(recDraftTitle, rec.started_at),
 				replacePdfId:
 					recPdfMode === 'replace' && recExistingTranscript ? recExistingTranscript._id : null
 			})
@@ -1422,6 +1463,7 @@
 		recSaving = true;
 		recThumbnailError = null;
 		try {
+			if (recPdfFile && !(await confirmPdfDate(recPdfFile, rec))) return;
 			const patch: Record<string, unknown> = {};
 
 			const nextTitle = recDraftTitle.trim();
@@ -1439,6 +1481,8 @@
 				: '';
 			if (nextYoutube !== currentYoutube) {
 				patch.youtube_url = nextYoutube;
+			} else if (duplicateTitle && !(await confirmDuplicate(duplicateTitle))) {
+				return;
 			}
 
 			if (recOriginalAudioLang !== (rec.original_audio_language ?? 'rw')) {
@@ -1485,11 +1529,8 @@
 			const frenchAudioChanged = Boolean(recFrenchAudioFile) || recFrenchAudioRemove;
 
 			if (hasMetadataPatch) {
-				const res = await fetch(`/api/recordings/${rec._id}`, {
-					method: 'PATCH',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify(patch)
-				});
+				const res = await saveWithVideoCheck(`/api/recordings/${rec._id}`, 'PATCH', patch);
+				if (!res) return;
 				if (!res.ok) {
 					const msg = (await res.text()) || $t('recordings.error.http', { status: res.status });
 					// Route the YouTube-URL validation error to its inline slot
@@ -4404,10 +4445,6 @@
 								>
 							</div>
 
-							<!-- YouTube link. Server parses to source_video_id (11-char id),
-							     which powers the "Voir sur YouTube" button and the
-							     transcription-PDF lookup on the public detail page. Empty
-							     clears the link. -->
 							<div class="flex flex-col gap-1.5">
 								<label
 									for="edit-rec-youtube"
@@ -4425,6 +4462,11 @@
 								<span class="text-[10px] text-stone-400">
 									{$t('recordings.edit.youtubeHint')}
 								</span>
+								{#if duplicateTitle && recDraftYoutubeUrl.trim() === `https://www.youtube.com/watch?v=${editingRec.source_video_id}`}
+									<p role="alert" class="bg-amber-50 px-3 py-2 text-xs text-amber-900">
+										{$t('recordings.guard.link', { title: duplicateTitle })}
+									</p>
+								{/if}
 								{#if recYoutubeError}
 									<p class="bg-red-50 px-3 py-2 text-xs text-red-700">{recYoutubeError}</p>
 								{/if}
@@ -4542,6 +4584,7 @@
 							<TranscriptPdfField
 								label={$t('transcriptPdf.print')}
 								scope="recording"
+								beforeUpload={(file) => confirmPdfDate(file, editingRec!)}
 								optional
 								disabled={recSaving}
 								bind:value={recPrintPdfUrl}

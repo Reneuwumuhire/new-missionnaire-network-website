@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { verifyAdminSession } from '$lib/server/admin-session';
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
@@ -37,7 +38,12 @@ export const POST: RequestHandler = async ({ params, request, cookies }) => {
 	}
 	if (size && size > MAX_PDF_BYTES) throw error(400, 'PDF trop volumineux (max 100 Mo)');
 
-	const s3Key = generatePdfS3Key(fileName, parseDate(recording.started_at));
+	// Never presign a PUT to a previous upload, even for identical filenames.
+	const [folder, year, month, name] = generatePdfS3Key(
+		fileName,
+		parseDate(recording.started_at)
+	).split('/');
+	const s3Key = [folder, year, month, 'recordings', params.id, randomUUID(), name].join('/');
 	const uploadUrl = await generatePresignedUploadUrl(s3Key, 'application/pdf');
 
 	return json({

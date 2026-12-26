@@ -12,7 +12,7 @@ import {
 import {
 	ensureVideoForRecording,
 	extractYoutubeVideoId,
-	getFirstTranscriptPdfForVideo
+	duplicateVideoTitle
 } from '$lib/server/video-sync';
 
 const MAX_TITLE_LEN = 200;
@@ -35,6 +35,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress, cookies 
 		started_at?: unknown;
 		description?: unknown;
 		youtube_url?: unknown;
+		confirmed_video_id?: unknown;
 		thumbnail_url?: unknown;
 		thumbnail_s3_key?: unknown;
 		scheduled_live_id?: unknown;
@@ -100,14 +101,14 @@ export const POST: RequestHandler = async ({ request, getClientAddress, cookies 
 		scheduledLiveId = entry._id;
 	}
 
-	// If a YouTube link was given, make sure a matching `videos` doc exists
-	// (so the public page's YouTube link + transcript resolve just like an
-	// edited recording) and auto-attach any transcript already on that video.
-	// Best-effort: a YouTube fetch failure shouldn't block creating the audio.
-	let transcriptPdfId: string | null = null;
+	// Video metadata and transcript ownership are independent.
 	if (sourceVideoId) {
+		if (body.confirmed_video_id !== sourceVideoId) {
+			const duplicate = await duplicateVideoTitle(sourceVideoId);
+			if (duplicate) return Response.json({ duplicate, videoId: sourceVideoId }, { status: 409 });
+		}
 		try {
-			const { videoObjectId } = await ensureVideoForRecording({
+			await ensureVideoForRecording({
 				videoId: sourceVideoId,
 				title,
 				description,
@@ -115,8 +116,6 @@ export const POST: RequestHandler = async ({ request, getClientAddress, cookies 
 				startedAt,
 				durationSec: null
 			});
-			const existingTranscript = await getFirstTranscriptPdfForVideo(videoObjectId);
-			transcriptPdfId = existingTranscript?._id ?? null;
 		} catch (err) {
 			console.error('[recordings/upload/create] video link failed:', err);
 		}
@@ -129,7 +128,6 @@ export const POST: RequestHandler = async ({ request, getClientAddress, cookies 
 		thumbnail_url: thumbnailUrl,
 		thumbnail_s3_key: thumbnailS3Key,
 		source_video_id: sourceVideoId,
-		transcript_pdf_id: transcriptPdfId,
 		created_by: adminUser.email,
 		created_by_name: adminUser.name ?? null
 	});

@@ -42,11 +42,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	const recording = await getPublishedById(params.id);
 	if (!recording) throw error(404, 'Enregistrement introuvable');
 	const backHref = sanitizeFrom(url.searchParams.get('from'));
-	const transcript = await getTranscriptForRecording({
-		transcript_pdf_id: recording.transcript_pdf_id,
-		source_video_id: recording.source_video_id,
-		started_at: recording.started_at
-	});
+	const transcript = await getTranscriptForRecording(recording);
 
 	// Synced SRT transcript: if this recording's broadcast had subtitles AND
 	// the admin anchored them during the live, translate that wall-clock anchor

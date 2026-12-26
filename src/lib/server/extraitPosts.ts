@@ -233,9 +233,8 @@ export async function getExtraitFeed() {
 			recordings.map(async (recording) => {
 				const transcript = recordingIdsNeedingScreenPdf.has(recording._id.toString())
 					? await getTranscriptForRecording({
-							transcript_pdf_id: recording.transcript_pdf_id,
-							source_video_id: recording.source_video_id ?? null,
-							started_at: recording.started_at?.toISOString?.() ?? recording.started_at ?? null
+							id: recording._id.toString(),
+							transcript_pdf_id: recording.transcript_pdf_id
 						})
 					: null;
 				resourcesBySource.set(recording._id.toString(), {

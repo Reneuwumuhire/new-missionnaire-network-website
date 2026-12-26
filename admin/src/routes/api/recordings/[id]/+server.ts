@@ -15,7 +15,7 @@ import { parseSubtitleTriple } from '$lib/server/scheduled-live-validation';
 import {
 	ensureVideoForRecording,
 	extractYoutubeVideoId,
-	getFirstTranscriptPdfForVideo
+	duplicateVideoTitle
 } from '$lib/server/video-sync';
 
 const MAX_TITLE_LEN = 200;
@@ -35,6 +35,7 @@ export const PATCH: RequestHandler = async ({ params, request, getClientAddress,
 		thumbnail_url?: unknown;
 		thumbnail_s3_key?: unknown;
 		youtube_url?: unknown;
+		confirmed_video_id?: unknown;
 		transcript_pdf_id?: unknown;
 		transcript_print_pdf_url?: unknown;
 		subtitle_srt_url?: unknown;
@@ -235,8 +236,12 @@ export const PATCH: RequestHandler = async ({ params, request, getClientAddress,
 	}
 
 	if (nextSourceVideoId) {
+		if (body.confirmed_video_id !== nextSourceVideoId) {
+			const duplicate = await duplicateVideoTitle(nextSourceVideoId, id);
+			if (duplicate) return json({ duplicate, videoId: nextSourceVideoId }, { status: 409 });
+		}
 		const current = await loadCurrentRecording();
-		const { videoObjectId } = await ensureVideoForRecording({
+		await ensureVideoForRecording({
 			videoId: nextSourceVideoId,
 			title: updates.title ?? current.title,
 			description: Object.hasOwn(updates, 'description')
@@ -246,15 +251,9 @@ export const PATCH: RequestHandler = async ({ params, request, getClientAddress,
 			startedAt: current.started_at,
 			durationSec: current.duration_sec
 		});
-		const existingTranscript = await getFirstTranscriptPdfForVideo(videoObjectId);
-		updates.transcript_pdf_id = existingTranscript?._id ?? null;
 	}
 
-	// Explicit transcript detach. 'none' is a sentinel (not a valid ObjectId)
-	// that both transcript resolvers treat as "no PDF, and don't fall back to
-	// the date-based auto-match" — that auto-match is exactly what attaches a
-	// wrong same-day PDF in the first place, so plain null wouldn't stick.
-	// Applied after the youtube_url block so a deliberate detach wins.
+	// Keep explicit detaches distinct from older, unset records.
 	if (body.transcript_pdf_id === 'none') {
 		updates.transcript_pdf_id = 'none';
 	}
