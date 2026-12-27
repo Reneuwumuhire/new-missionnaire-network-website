@@ -300,49 +300,25 @@ function serializeTranscriptPdf(pdf: Record<string, unknown>): LinkedTranscriptP
 	};
 }
 
-export async function getFirstTranscriptPdfForVideo(
-	videoObjectId: ObjectId
-): Promise<LinkedTranscriptPdf | null> {
+export async function getTranscriptPdfForRecording(recording: {
+	_id?: string | ObjectId;
+	transcript_pdf_id?: string | null;
+}): Promise<LinkedTranscriptPdf | null> {
+	const id = objectIdString.safeParse(recording.transcript_pdf_id);
+	if (!id.success) return null;
 	const db = await getDb();
-	const pdf = await db
-		.collection('pdfs')
-		.findOne(
-			{ $or: [{ videoId: videoObjectId }, { videoId: String(videoObjectId) }] },
-			{ sort: { publishedOn: -1, uploadDate: -1, _id: -1 } }
-		);
-	return pdf ? serializeTranscriptPdf(pdf) : null;
+	const pdf = await db.collection('pdfs').findOne({ _id: new ObjectId(id.data) });
+	if (!pdf || (pdf.recordingId && String(pdf.recordingId) !== String(recording._id))) return null;
+	return serializeTranscriptPdf(pdf);
 }
 
-export async function getTranscriptPdfForRecording(recording: {
-	transcript_pdf_id?: string | null;
-	source_video_id?: string | null;
-	started_at?: string | Date | null;
-}): Promise<LinkedTranscriptPdf | null> {
-	// 'none' = admin explicitly detached the PDF.
-	if (recording.transcript_pdf_id === 'none') return null;
-
+export async function duplicateVideoTitle(videoId: string, exceptId?: string) {
 	const db = await getDb();
-
-	if (recording.transcript_pdf_id && objectIdString.safeParse(recording.transcript_pdf_id).success) {
-		const attached = await db
-			.collection('pdfs')
-			.findOne({ _id: new ObjectId(recording.transcript_pdf_id) });
-		const serialized = attached ? serializeTranscriptPdf(attached) : null;
-		if (serialized) return serialized;
-	}
-
-	// Resolve only via an explicit YouTube link. The previous date-based title
-	// fallback (any video whose title contained the recording's YYYY-MM-DD) is
-	// what surfaced a wrong same-day PDF as if it were attached — and made it
-	// look un-removable. A transcript now appears only when explicitly attached
-	// or when a real source_video_id links to a video that has one.
-	let videoObjectId: ObjectId | null = null;
-	if (recording.source_video_id) {
-		const video = await db
-			.collection('videos')
-			.findOne({ id: recording.source_video_id }, { projection: { _id: 1 } });
-		if (video?._id instanceof ObjectId) videoObjectId = video._id;
-	}
-
-	return videoObjectId ? getFirstTranscriptPdfForVideo(videoObjectId) : null;
+	const other = await db
+		.collection('recordings')
+		.findOne(
+			{ source_video_id: videoId, ...(exceptId ? { _id: { $ne: new ObjectId(exceptId) } } : {}) },
+			{ projection: { title: 1 } }
+		);
+	return other ? String(other.title || other._id) : null;
 }

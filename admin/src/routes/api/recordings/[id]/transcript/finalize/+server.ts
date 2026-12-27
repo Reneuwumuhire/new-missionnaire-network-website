@@ -1,3 +1,4 @@
+import { pdfDate, recordingDate } from '$lib/recording-pdf';
 import { objectIdString } from '$lib/server/mongo-input';
 import { verifyAdminSession } from '$lib/server/admin-session';
 import { json, error } from '@sveltejs/kit';
@@ -17,27 +18,9 @@ const FinalizeSchema = z.object({
 	s3Key: z.string().min(1),
 	s3Url: z.string().url(),
 	size: z.number().int().positive().max(MAX_PDF_BYTES),
+	confirmedDate: z.string().optional(),
 	replacePdfId: objectIdString.nullish()
 });
-
-function parseDate(value: string | Date | null | undefined): Date | null {
-	if (!value) return null;
-	const date = value instanceof Date ? value : new Date(value);
-	return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function publishedDateFromFilename(
-	filename: string,
-	fallback: string | Date | null | undefined
-): Date {
-	const match = filename.match(/(19\d{2}|20\d{2})[\s_.-]*([01]\d)[\s_.-]*([0-3]\d)/);
-	if (match) {
-		const [, year, month, day] = match;
-		const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-		if (!Number.isNaN(date.getTime())) return date;
-	}
-	return parseDate(fallback) ?? new Date();
-}
 
 export const POST: RequestHandler = async ({ params, request, getClientAddress, cookies }) => {
 	const adminUser = await verifyAdminSession(cookies);
@@ -53,7 +36,20 @@ export const POST: RequestHandler = async ({ params, request, getClientAddress, 
 	if (!parsed.success) throw error(400, parsed.error.issues[0].message);
 
 	const { fileName, s3Key, s3Url, size, replacePdfId } = parsed.data;
-	if (!s3Key.startsWith('pdf/') || !s3Key.toLowerCase().endsWith('.pdf')) {
+	const date = pdfDate(fileName);
+	const expected = recordingDate(recording.title ?? '', recording.started_at);
+	if (date && date !== expected && parsed.data.confirmedDate !== expected) {
+		throw error(409, `Date du PDF (${date}) différente de la retransmission (${expected})`);
+	}
+	const parts = s3Key.split('/');
+	if (
+		parts.length !== 7 ||
+		parts[0] !== 'pdf' ||
+		parts[3] !== 'recordings' ||
+		parts[4] !== params.id ||
+		!z.uuid().safeParse(parts[5]).success ||
+		!/\.pdf$/i.test(parts[6])
+	) {
 		throw error(400, 'Clé S3 PDF invalide');
 	}
 	if (getS3Url(s3Key) !== s3Url) throw error(400, 'URL S3 invalide');
@@ -73,20 +69,35 @@ export const POST: RequestHandler = async ({ params, request, getClientAddress, 
 	const now = new Date();
 	const replaceId = replacePdfId ? new ObjectId(replacePdfId) : null;
 	const videoIds = [videoObjectId, String(videoObjectId)];
-	const existingByKey = await pdfs.findOne({ s3Key });
+	const owner = new ObjectId(params.id);
+	if (await pdfs.findOne({ s3Key }, { projection: { _id: 1 } })) {
+		throw error(409, 'Ce fichier est déjà utilisé. Veuillez le téléverser à nouveau.');
+	}
 	const existingForReplace = replaceId
 		? await pdfs.findOne({ _id: replaceId, videoId: { $in: videoIds } })
 		: null;
-	if (replaceId && !existingForReplace) throw error(404, 'PDF à remplacer introuvable');
-	if (existingByKey && !videoIds.some((id) => String(id) === String(existingByKey.videoId))) {
-		throw error(409, 'Ce PDF appartient à une autre vidéo');
+	if (
+		replaceId &&
+		(!existingForReplace ||
+			recording.transcript_pdf_id !== replacePdfId ||
+			String(existingForReplace.recordingId) !== params.id ||
+			(await db
+				.collection('recordings')
+				.findOne(
+					{ _id: { $ne: owner }, transcript_pdf_id: replacePdfId },
+					{ projection: { _id: 1 } }
+				)))
+	) {
+		throw error(
+			409,
+			'Ce PDF ne peut pas être remplacé. Ajoutez un nouveau PDF à cet enregistrement.'
+		);
 	}
 
 	const previousS3Key =
 		typeof existingForReplace?.s3Key === 'string' ? existingForReplace.s3Key : null;
 	const pdfInfo =
 		existingForReplace ??
-		existingByKey ??
 		({
 			_id: new ObjectId(),
 			videoId: videoObjectId
@@ -101,17 +112,22 @@ export const POST: RequestHandler = async ({ params, request, getClientAddress, 
 		size,
 		uploadDate: existingForReplace ? existingPdfFields.uploadDate || now : now,
 		updatedAt: now,
-		publishedOn: publishedDateFromFilename(fileName, recording.started_at),
+		publishedOn: date ? new Date(date) : new Date(recording.started_at),
 		createdFrom: existingForReplace
 			? existingPdfFields.createdFrom || 'live_recording'
 			: 'live_recording',
 		recordingId: new ObjectId(params.id)
 	};
 
-	if (existingForReplace || existingByKey) {
+	if (existingForReplace) {
 		const { _id: _pdfId, ...pdfUpdateFields } = updatedPdfInfo as Record<string, unknown>;
 		const updated = await pdfs.updateOne(
-			{ _id: pdfInfo._id, videoId: { $in: videoIds } },
+			{
+				_id: pdfInfo._id,
+				videoId: { $in: videoIds },
+				recordingId: existingForReplace.recordingId,
+				s3Key: existingForReplace.s3Key ?? null
+			},
 			{ $set: pdfUpdateFields }
 		);
 		if (!updated.matchedCount) throw error(409, 'Le PDF a été modifié entre-temps');

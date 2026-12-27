@@ -3,7 +3,7 @@ import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getPermissions } from '$lib/models/admin-user';
 import { getRecordingById } from '../../../../../db/collections';
-import { getTranscriptPdfForRecording } from '$lib/server/video-sync';
+import { duplicateVideoTitle, getTranscriptPdfForRecording } from '$lib/server/video-sync';
 
 export const GET: RequestHandler = async ({ params, cookies }) => {
 	const adminUser = await verifyAdminSession(cookies);
@@ -13,5 +13,8 @@ export const GET: RequestHandler = async ({ params, cookies }) => {
 	if (!recording) throw error(404, 'Enregistrement introuvable');
 
 	const transcript = await getTranscriptPdfForRecording(recording);
-	return json({ data: transcript });
+	const duplicate = recording.source_video_id
+		? await duplicateVideoTitle(recording.source_video_id, params.id)
+		: null;
+	return json({ data: transcript, duplicate });
 };

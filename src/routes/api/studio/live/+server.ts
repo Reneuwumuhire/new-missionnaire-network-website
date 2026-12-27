@@ -453,6 +453,7 @@ export async function POST({ request, url, fetch }) {
 					description: session.description,
 					thumbnail_url: session.thumbnail_url,
 					thumbnail_s3_key: session.thumbnail_s3_key,
+					youtube_url: session.youtube_url ?? null,
 					scheduled_live_id: session._id,
 					scheduled_live_slug: session.slug,
 					subtitle_srt_url: session.subtitle_srt_url,

@@ -44,6 +44,7 @@ vi.mock('../../db/mongo', () => ({
 }));
 
 import {
+	getTranscriptForRecording,
 	getPublishedById,
 	getReplayIdForTranscript,
 	getRetransmissionYears,
@@ -61,18 +62,18 @@ it('prefers the original replay over another explicit attachment or the video fa
 	await expect(getReplayIdForTranscript(pdf, replay, 'video-id')).resolves.toBe(replay);
 	expect(mocks.find).toHaveBeenLastCalledWith(
 		expect.objectContaining({ published: true, status: 'ready' }),
-		expect.objectContaining({ projection: { _id: 1, transcript_pdf_id: 1, source_video_id: 1 } })
+		expect.objectContaining({ projection: { _id: 1, transcript_pdf_id: 1 } })
 	);
 });
 
-it('uses the shared video only when there is one eligible replay', async () => {
+it('never infers a replay from the video alone', async () => {
 	const pdf = '6b02f6a653ce4dc8b618dfd9';
 	const replay = { _id: '6abd477a1473609269a4fcb7', source_video_id: 'video-id' };
 	const detached = { _id: 'detached', source_video_id: 'video-id', transcript_pdf_id: 'none' };
 	mocks.cursor.toArray
 		.mockResolvedValueOnce([replay, detached])
 		.mockResolvedValueOnce([replay, { ...replay, _id: 'other' }]);
-	await expect(getReplayIdForTranscript(pdf, null, 'video-id')).resolves.toBe(replay._id);
+	await expect(getReplayIdForTranscript(pdf, null, 'video-id')).resolves.toBeNull();
 	await expect(getReplayIdForTranscript(pdf, null, 'video-id')).resolves.toBeNull();
 });
 
@@ -180,4 +181,17 @@ it('surfaces database failures instead of reporting an empty library', async () 
 	});
 
 	await expect(listRetransmissions()).rejects.toThrow('database timeout');
+});
+
+it('requires an explicit PDF and rejects a different recording owner', async () => {
+	const id = '6abd477a1473609269a4fcb7';
+	const transcript_pdf_id = '6b02f6a653ce4dc8b618dfd9';
+	const recording = { id, source_video_id: 'TZg1SuwSFyg' };
+	await expect(getTranscriptForRecording(recording)).resolves.toBeNull();
+	mocks.findOne.mockResolvedValueOnce({ url: 'wrong', recordingId: 'other' });
+	await expect(getTranscriptForRecording({ id, transcript_pdf_id })).resolves.toBeNull();
+	mocks.findOne.mockResolvedValueOnce({ url: 'right', recordingId: id });
+	await expect(getTranscriptForRecording({ id, transcript_pdf_id })).resolves.toMatchObject({
+		url: 'right'
+	});
 });

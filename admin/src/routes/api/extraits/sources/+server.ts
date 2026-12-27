@@ -84,9 +84,8 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 			const id = recording._id.toString();
 			const printPdfUrl = sourcePublicUrl(recording.transcript_print_pdf_url);
 			const transcript = await getTranscriptPdfForRecording({
-				transcript_pdf_id: recording.transcript_pdf_id as string | null | undefined,
-				source_video_id: recording.source_video_id as string | null | undefined,
-				started_at: recording.started_at as Date | string | null | undefined
+				_id: recording._id,
+				transcript_pdf_id: recording.transcript_pdf_id
 			});
 			return {
 				id,

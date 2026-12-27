@@ -34,7 +34,7 @@ function request(action: string, fields: Record<string, unknown> = {}) {
 			headers: { authorization: 'Bearer 857c4709-a049-43a9-9fe2-b83c5fce22d3' },
 			body: JSON.stringify({ action, sessionId, ...fields })
 		})
-	} as Parameters<typeof POST>[0]);
+	} as unknown as Parameters<typeof POST>[0]);
 }
 
 beforeEach(() => {
@@ -167,3 +167,16 @@ it('does not falsely confirm subtitle sync when the live gate changed', async ()
 		request('sync-subtitles', { subtitleKey, subtitleUrl, positionMs: 0 })
 	).rejects.toMatchObject({ status: 409 });
 });
+
+it.each(['https://www.youtube.com/watch?v=pLtnter_FTk', null])(
+	'replaces the previous recording link on Studio start with %s',
+	async (youtube_url) => {
+		getGate.mockResolvedValue({ is_live: false, youtube_url: 'https://youtu.be/TZg1SuwSFyg' });
+		getSession.mockResolvedValue({ _id: sessionId, slug: 'new', status: 'scheduled', youtube_url });
+		await request('start');
+		expect(updateGate).toHaveBeenCalledWith(
+			expect.objectContaining({ youtube_url, scheduled_live_id: sessionId }),
+			{ is_live: false }
+		);
+	}
+);

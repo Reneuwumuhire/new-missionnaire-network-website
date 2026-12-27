@@ -176,8 +176,8 @@ export const load: PageServerLoad = async ({ url, fetch, cookies }) => {
 			: null;
 	const linkedTranscript = linkedRecording
 		? await getTranscriptPdfForRecording({
-				transcript_pdf_id: linkedRecording.transcript_pdf_id,
-				source_video_id: linkedRecording.source_video_id
+				_id: linkedRecording._id,
+				transcript_pdf_id: linkedRecording.transcript_pdf_id
 			})
 		: null;
 

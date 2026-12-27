@@ -46,13 +46,8 @@ export const RecordingSchema = z.object({
 	/** Language code of the primary/original audio (e.g. 'rw' Kinyarwanda).
 	 *  Labels the original option in the replay language switch. */
 	original_audio_language: z.string().nullable().optional(),
-	/** YouTube video id (e.g. "MgoAxBWkG-s") linking this recording to the
-	 *  corresponding VOD on our channel. Lets the public audio detail page
-	 *  surface a YouTube link + pull the transcription PDF associated with
-	 *  that video. Admin-editable. */
+	/** The video link is independent of the explicitly attached PDF. */
 	source_video_id: z.string().nullable().optional(),
-	/** Preferred PDF transcription attached to this recording. Usually this is
-	 *  auto-filled from an already-uploaded PDF on the linked YouTube video. */
 	transcript_pdf_id: z.string().nullable().optional(),
 	transcript_print_pdf_url: z.string().nullable().optional(),
 	/** Replay subtitles attached directly to this recording (independent of the

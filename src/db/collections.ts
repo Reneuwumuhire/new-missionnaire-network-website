@@ -1001,6 +1001,7 @@ export type BroadcastAdminState = {
 	default_thumbnail_url: string | null;
 	default_thumbnail_s3_key: string | null;
 	default_youtube_url: string | null;
+	youtube_url: string | null;
 	title: string | null;
 	description: string | null;
 	thumbnail_url: string | null;
@@ -1043,6 +1044,7 @@ const BROADCAST_DEFAULT: BroadcastAdminState = {
 	default_thumbnail_url: null,
 	default_thumbnail_s3_key: null,
 	default_youtube_url: null,
+	youtube_url: null,
 	title: null,
 	description: null,
 	thumbnail_url: null,
@@ -1079,6 +1081,7 @@ export async function getBroadcastAdminState(strict = false): Promise<BroadcastA
 			default_thumbnail_url: (doc.default_thumbnail_url as string | null) ?? null,
 			default_thumbnail_s3_key: (doc.default_thumbnail_s3_key as string | null) ?? null,
 			default_youtube_url: (doc.default_youtube_url as string | null) ?? null,
+			youtube_url: (doc.youtube_url as string | null) ?? null,
 			title: (doc.title as string | null) ?? null,
 			description: (doc.description as string | null) ?? null,
 			thumbnail_url: (doc.thumbnail_url as string | null) ?? null,

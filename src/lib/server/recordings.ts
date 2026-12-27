@@ -597,37 +597,26 @@ export async function getReplayIdsForTranscripts(sources: TranscriptReplaySource
 					status: 'ready',
 					$or: [
 						{ _id: { $in: originIds } },
-						{ transcript_pdf_id: { $in: sources.map(({ transcriptId }) => transcriptId) } },
-						{
-							source_video_id: {
-								$in: sources.flatMap(({ sourceVideoId }) => (sourceVideoId ? [sourceVideoId] : []))
-							},
-							transcript_pdf_id: null
-						}
+						{ transcript_pdf_id: { $in: sources.map(({ transcriptId }) => transcriptId) } }
 					]
 				},
 				{
-					projection: { _id: 1, transcript_pdf_id: 1, source_video_id: 1 },
+					projection: { _id: 1, transcript_pdf_id: 1 },
 					sort: { started_at: -1, _id: -1 }
 				}
 			)
 			.toArray();
 
-		for (const { transcriptId, recordingId, sourceVideoId } of sources) {
+		for (const { transcriptId, recordingId } of sources) {
 			const origin = recordings.find(
 				(row) =>
 					String(row._id) === String(recordingId ?? '').toLowerCase() &&
 					(row.transcript_pdf_id == null || row.transcript_pdf_id === transcriptId)
 			);
-			const attached = origin ?? recordings.find((row) => row.transcript_pdf_id === transcriptId);
-			if (attached) {
-				result.set(transcriptId, String(attached._id));
-			} else if (sourceVideoId) {
-				const matches = recordings.filter(
-					(row) => row.source_video_id === sourceVideoId && row.transcript_pdf_id == null
-				);
-				if (matches.length === 1) result.set(transcriptId, String(matches[0]._id));
-			}
+			const attached = recordingId
+				? origin
+				: recordings.find((row) => row.transcript_pdf_id === transcriptId);
+			if (attached) result.set(transcriptId, String(attached._id));
 		}
 	} catch (error) {
 		console.error('[recordings] getReplayIdsForTranscripts failed', error);
@@ -644,69 +633,22 @@ export async function getReplayIdForTranscript(
 	return replays.get(transcriptId) ?? null;
 }
 
-/** Find the `videos._id` for a recording from its stored YouTube id only.
- *  The previous date-based title fallback was removed: matching any video
- *  whose title merely contained the recording's YYYY-MM-DD attached the wrong
- *  same-day PDF to recordings nobody had explicitly linked (a recurring admin
- *  complaint). A PDF now resolves only from an explicit `transcript_pdf_id` or
- *  a real `source_video_id` link — attach the YouTube URL (or upload the PDF)
- *  in the admin to surface a transcript. */
-async function findVideoObjectIdForRecording(
-	db: Awaited<ReturnType<typeof getDb>>,
-	sourceVideoId: string | null
-): Promise<unknown> {
-	if (!sourceVideoId) return null;
-	const v = await db
-		.collection('videos')
-		.findOne({ id: sourceVideoId }, { projection: { _id: 1 } });
-	return v?._id ?? null;
-}
-
-/** Resolve the PDF transcription for a recording. The `pdfs` collection keys
- *  to `videos._id` (ObjectId); we bridge via either the stored YouTube id or
- *  a title-date match so live-broadcast-created rows (no `source_video_id`)
- *  still surface their transcription. */
+/** Only an explicit attachment can supply the reading PDF. */
 export async function getTranscriptForRecording(recording: {
+	id: string;
 	transcript_pdf_id?: string | null;
-	source_video_id: string | null;
-	started_at: string | null;
 }): Promise<RecordingTranscript | null> {
+	const id = objectIdString.safeParse(recording.transcript_pdf_id);
+	if (!id.success) return null;
 	try {
-		// 'none' = admin explicitly detached the PDF from this recording. Skip
-		// everything, including the date-based fallback — that fallback is what
-		// attaches a wrong same-day PDF in the first place.
-		if (recording.transcript_pdf_id === 'none') return null;
-
 		const db = await getDb();
-		if (
-			recording.transcript_pdf_id &&
-			objectIdString.safeParse(recording.transcript_pdf_id).success
-		) {
-			const attached = await db
-				.collection('pdfs')
-				.findOne(
-					{ _id: new ObjectId(recording.transcript_pdf_id) },
-					{ projection: { url: 1, filename: 1, size: 1 } }
-				);
-			if (attached?.url) {
-				return {
-					url: attached.url as string,
-					filename: (attached.filename as string) ?? 'transcription.pdf',
-					size: (attached.size as number) ?? 0
-				};
-			}
-		}
-
-		const videoObjectId = await findVideoObjectIdForRecording(db, recording.source_video_id);
-		if (!videoObjectId) return null;
-		const videoObjectIdString = String(videoObjectId);
 		const pdf = await db
 			.collection('pdfs')
 			.findOne(
-				{ $or: [{ videoId: videoObjectId }, { videoId: videoObjectIdString }] },
-				{ projection: { url: 1, filename: 1, size: 1 } }
+				{ _id: new ObjectId(id.data) },
+				{ projection: { url: 1, filename: 1, size: 1, recordingId: 1 } }
 			);
-		if (!pdf?.url) return null;
+		if (!pdf?.url || (pdf.recordingId && String(pdf.recordingId) !== recording.id)) return null;
 		return {
 			url: pdf.url as string,
 			filename: (pdf.filename as string) ?? 'transcription.pdf',

@@ -10,6 +10,7 @@
 		value = $bindable(''),
 		busy = $bindable(false),
 		inherited = '',
+		beforeUpload,
 		optional = false,
 		disabled = false
 	}: {
@@ -18,6 +19,7 @@
 		value?: string;
 		busy?: boolean;
 		inherited?: string;
+		beforeUpload?: (file: File) => Promise<boolean>;
 		optional?: boolean;
 		disabled?: boolean;
 	} = $props();
@@ -58,6 +60,7 @@
 				uploadError = $t('transcriptPdf.invalid');
 				return;
 			}
+			if (beforeUpload && !(await beforeUpload(file))) return;
 			const response = await fetch('/api/transcript-pdf/upload-url', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },

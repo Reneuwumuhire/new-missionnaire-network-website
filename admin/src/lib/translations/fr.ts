@@ -1424,6 +1424,11 @@ export default {
 	'recordings.error.pdfTooLarge': 'PDF trop volumineux (max 100 Mo)',
 	'recordings.error.pdfUploadFailed': 'Échec du téléversement PDF vers S3',
 	'recordings.error.pdfDetachFailed': 'Échec du retrait de la transcription',
+	'recordings.guard.duplicate': 'Lien YouTube déjà utilisé',
+	'recordings.guard.link': 'Cette vidéo YouTube est déjà liée à « {title} ». Vérifiez que les deux enregistrements doivent utiliser la même vidéo.',
+	'recordings.guard.continue': 'Continuer quand même',
+	'recordings.guard.date': 'Date du PDF différente de la diffusion',
+	'recordings.guard.mismatch': 'Le nom du fichier indique le {date}. Cet enregistrement date du {expected}. Joindre ce PDF quand même ?',
 	'recordings.error.youtubeRequiredForPdf':
 		'Ajoutez un lien YouTube avant de rattacher une transcription PDF',
 	'recordings.error.selectSrt': 'Sélectionnez un fichier .srt',
