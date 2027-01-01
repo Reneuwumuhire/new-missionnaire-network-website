@@ -973,6 +973,8 @@ export async function logoutStudio(): Promise<boolean> {
 
 type Destination = keyof typeof liveSession.publicDestinations;
 let publicRefresh: Promise<void> | null = null;
+// A read already in flight when the ingest resumed cannot confirm the new signal.
+const recheck = new Set<Destination>();
 
 export function beginPublicRun(session: LiveSession) {
 	if (liveSession.publicRun) return;
@@ -1039,14 +1041,20 @@ async function endYouTube(sessionId: string) {
 	}
 }
 
-async function updatePublicDestinations(allowChange: boolean, canContinue = () => true) {
+async function updatePublicDestinations(
+	allowChange: boolean,
+	canContinue = () => true,
+	only?: Destination
+) {
 	const run = liveSession.publicRun;
 	if (!run || !liveSession.pairingCode || liveSession.publicBusy) return;
 	liveSession.publicBusy = true;
 	try {
-		const destinations: Destination[] = run.youtube
-			? ['missionnaire', 'youtube']
-			: ['missionnaire'];
+		const destinations: Destination[] = only
+			? [only]
+			: run.youtube
+				? ['missionnaire', 'youtube']
+				: ['missionnaire'];
 		const isCurrentRun = () =>
 			liveSession.publicRun?.id === run.id && liveSession.publicRun.ending === run.ending;
 		const canChange = () => allowChange && isCurrentRun() && canContinue();
@@ -1060,7 +1068,7 @@ async function updatePublicDestinations(allowChange: boolean, canContinue = () =
 					const ready = await reconcilePublicDestination({
 						read,
 						observe: (status) => {
-							destination.status = status;
+							if (!recheck.has(name)) destination.status = status;
 						},
 						ending: run.ending,
 						canChange,
@@ -1099,14 +1107,27 @@ async function updatePublicDestinations(allowChange: boolean, canContinue = () =
 		}
 	} finally {
 		liveSession.publicBusy = false;
+		if (recheck.size) {
+			const only = recheck.size === 1 ? [...recheck][0] : undefined;
+			recheck.clear();
+			if (liveSession.publicRun === run && !run.ending) void refreshPublicDestinations(only);
+		}
 	}
 }
 
-export function refreshPublicDestinations() {
-	if (!liveSession.publicRun || liveSession.publicBusy) return publicRefresh;
-	publicRefresh = updatePublicDestinations(false).finally(() => {
-		publicRefresh = null;
+export function refreshPublicDestinations(changed?: Destination) {
+	const run = liveSession.publicRun;
+	if (!run) return null;
+	if (changed) {
+		if (run.ending || (changed === 'youtube' && !run.youtube)) return null;
+		liveSession.publicDestinations[changed].status = 'unknown';
+		if (liveSession.publicBusy) recheck.add(changed);
+	}
+	if (liveSession.publicBusy) return publicRefresh;
+	const request = updatePublicDestinations(false, undefined, changed).finally(() => {
+		if (publicRefresh === request) publicRefresh = null;
 	});
+	publicRefresh = request;
 	return publicRefresh;
 }
 

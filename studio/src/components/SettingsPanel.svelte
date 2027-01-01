@@ -1,18 +1,21 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
-	import { broadcast, isStreaming, pickMimeType } from '../lib/broadcast.svelte';
+	import { broadcast, isStreaming, mediaBusy, pickMimeType } from '../lib/broadcast.svelte';
+	import NetworkHistory from './NetworkHistory.svelte';
 	import DestinationsPanel from './DestinationsPanel.svelte';
 	import Icon, { type IconName } from './Icon.svelte';
 	import { LOCALES, THEMES, applyTheme, i18n, setLocale, t, theme } from '../lib/i18n.svelte';
 	import {
+		HQ_BITRATES_KBPS,
+		LQ_BITRATES_KBPS,
+		LQ_LIMIT_BYTES,
 		persist,
 		resetLayout,
 		stageableSettings,
 		studio,
 		type Destination
 	} from '../lib/state.svelte';
-	import { recording } from '../lib/recording.svelte';
 	import { appUpdate, checkForUpdate, downloadPercent, installUpdate } from '../lib/updater.svelte';
 
 	let {
@@ -62,7 +65,8 @@
 
 	// Categories down the left, one page at a time — OBS's Settings window.
 	// Destinations live under `Stream` here for the same reason they do there.
-	type Page = 'general' | 'stream' | 'output' | 'video' | 'layout' | 'advanced' | 'about';
+	type Page =
+		'general' | 'stream' | 'output' | 'video' | 'layout' | 'advanced' | 'history' | 'about';
 	const PAGES: { id: Page; label: () => string; icon: IconName }[] = [
 		{ id: 'general', label: () => t('settings.general'), icon: 'gear' },
 		{ id: 'stream', label: () => t('settings.stream'), icon: 'monitor' },
@@ -70,6 +74,7 @@
 		{ id: 'video', label: () => t('settings.video'), icon: 'image' },
 		{ id: 'layout', label: () => t('settings.layout'), icon: 'alignLeft' },
 		{ id: 'advanced', label: () => t('settings.advanced'), icon: 'gear' },
+		{ id: 'history', label: () => t('network.history'), icon: 'alignLeft' },
 		{ id: 'about', label: () => t('settings.about'), icon: 'music' }
 	];
 
@@ -96,7 +101,11 @@
 		}
 	}
 	const mime = pickMimeType();
-	const updateBlocked = $derived(isStreaming() || recording.startedAt !== null);
+	const updateBlocked = $derived(mediaBusy());
+	const hqMbPerHour = $derived(Math.round((draft.settings.recordingHqBitrateKbps * 3600) / 8000));
+	const lqMinutes = $derived(
+		Math.floor((LQ_LIMIT_BYTES * 8) / (draft.settings.recordingLqBitrateKbps * 1000 * 60))
+	);
 
 	onMount(async () => {
 		try {
@@ -244,35 +253,78 @@
 								bind:value={draft.settings.recordingFormat}
 							>
 								<option value="audio">{t('settings.recordingAudio')}</option>
+								<option value="dual">{t('settings.recordingPair')}</option>
 								<option value="video">{t('settings.recordingVideo')}</option>
 								<option value="both">{t('settings.recordingBoth')}</option>
 							</select>
 						</label>
-						<label class="block">
-							<span class="studio-label">{t('settings.recordingAudioQuality')}</span>
-							<select
-								class="studio-input studio-select w-full"
-								bind:value={draft.settings.recordingAudioBitrateKbps}
-							>
-								{#each [96, 128, 160, 192, 320] as kbps}
-									<option value={kbps}>{kbps} kb/s</option>
-								{/each}
-							</select>
-						</label>
-						{#if draft.settings.recordingFormat !== 'audio'}
+						{#if draft.settings.recordingFormat === 'dual'}
+							<div class="space-y-2">
+								<div class="grid grid-cols-2 gap-3">
+									<div>
+										<label class="block">
+											<span class="studio-label">{t('settings.hqQuality')}</span>
+											<select
+												class="studio-input studio-select w-full"
+												bind:value={draft.settings.recordingHqBitrateKbps}
+											>
+												{#each HQ_BITRATES_KBPS as kbps}
+													<option value={kbps}>{kbps} kb/s</option>
+												{/each}
+											</select>
+										</label>
+										<p class="mt-1 text-[12px] text-muted">
+											{t('settings.hqSize', { mb: hqMbPerHour })}
+										</p>
+									</div>
+									<div>
+										<label class="block">
+											<span class="studio-label">{t('settings.lqQuality')}</span>
+											<select
+												class="studio-input studio-select w-full"
+												bind:value={draft.settings.recordingLqBitrateKbps}
+											>
+												{#each LQ_BITRATES_KBPS as kbps}
+													<option value={kbps}>{kbps} kb/s</option>
+												{/each}
+											</select>
+										</label>
+										<p class="mt-1 text-[12px] text-muted">
+											{t('settings.lqDuration', { minutes: lqMinutes })}
+										</p>
+									</div>
+								</div>
+								<p class="text-[12px] leading-relaxed text-muted">
+									{t('settings.recordingPairHint')}
+								</p>
+							</div>
+						{:else}
 							<label class="block">
-								<span class="studio-label">{t('settings.recordingVideoQuality')}</span>
+								<span class="studio-label">{t('settings.recordingAudioQuality')}</span>
 								<select
 									class="studio-input studio-select w-full"
-									bind:value={draft.settings.recordingVideoBitrateKbps}
+									bind:value={draft.settings.recordingAudioBitrateKbps}
 								>
-									<option value={1500}>{t('settings.recordingCompact')} — 1.5 Mb/s</option>
-									<option value={3500}>{t('settings.recordingStandard')} — 3.5 Mb/s</option>
-									<option value={6000}>{t('settings.recordingHigh')} — 6 Mb/s</option>
+									{#each [96, 128, 160, 192, 320] as kbps}
+										<option value={kbps}>{kbps} kb/s</option>
+									{/each}
 								</select>
 							</label>
+							{#if draft.settings.recordingFormat !== 'audio'}
+								<label class="block">
+									<span class="studio-label">{t('settings.recordingVideoQuality')}</span>
+									<select
+										class="studio-input studio-select w-full"
+										bind:value={draft.settings.recordingVideoBitrateKbps}
+									>
+										<option value={1500}>{t('settings.recordingCompact')} — 1.5 Mb/s</option>
+										<option value={3500}>{t('settings.recordingStandard')} — 3.5 Mb/s</option>
+										<option value={6000}>{t('settings.recordingHigh')} — 6 Mb/s</option>
+									</select>
+								</label>
+							{/if}
+							<p class="text-[12px] text-muted">{t('settings.recordingQualityHint')}</p>
 						{/if}
-						<p class="text-[12px] text-muted">{t('settings.recordingQualityHint')}</p>
 					{/if}
 					{#if draft.settings.recordingMode === 'cloud' || draft.settings.recordingMode === 'both'}
 						<p
@@ -428,6 +480,9 @@
 					</div>
 				{/if}
 
+				{#if page === 'history'}
+					<NetworkHistory />
+				{/if}
 				{#if page === 'about'}
 					<div class="border border-ink-700 bg-ink-850 p-3">
 						<div class="flex items-start justify-between gap-4">
@@ -503,6 +558,8 @@
 							{t('settings.capture', { mime: mime ?? t('settings.unavailable') })}
 						</p>
 					</div>
+				{/if}
+				{#if page === 'history' || page === 'about'}
 					<div class="border-t border-ink-700 pt-4">
 						<button class="studio-chip" onclick={() => void openLogsFolder()}>
 							{t('settings.openLogs')}
@@ -510,7 +567,8 @@
 						<p class="mt-2 text-muted">{t('settings.logsHint')}</p>
 						{#if logsError}<p class="mt-2 text-danger">{logsError}</p>{/if}
 					</div>
-
+				{/if}
+				{#if page === 'about'}
 					{#if broadcast.command.length > 0}
 						<details class="border-t border-ink-700 pt-4">
 							<summary class="cursor-pointer text-[12px] text-muted">

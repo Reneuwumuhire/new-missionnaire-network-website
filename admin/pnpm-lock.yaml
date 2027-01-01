@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@mapbox/node-pre-gyp>tar': 8.0.5
+  '@mapbox/node-pre-gyp>tar': 8.1.5
   cookie: ^2.0.1
   postcss-selector-parser: 7.1.6
   source-map-js: 1.2.2
@@ -1569,8 +1569,8 @@ packages:
     engines: {node: '>=14.0.0'}
     hasBin: true
 
-  tar@8.0.5:
-    resolution: {integrity: sha512-iYroSHv/iVs5Bfy7uXCZVTye64oecqEETP3jvxksDcJlf8E3hreHYyhT+Qu7b+JgniditLaQbk4ZujNAnPEX9w==}
+  tar@8.1.5:
+    resolution: {integrity: sha512-59kJNNa8gqGzB/R+qFijxZx6HY0ItDoEutkEG9BY00b4vbJ9F3QdP4jLg9LkP6sG0fPSBL9wVSCrEhFRHEbjaA==}
     engines: {node: '>=22'}
 
   thenify-all@1.6.0:
@@ -2068,7 +2068,7 @@ snapshots:
       node-fetch: 2.7.0
       nopt: 8.1.0
       semver: 7.8.5
-      tar: 8.0.5
+      tar: 8.1.5
     transitivePeerDependencies:
       - encoding
       - supports-color
@@ -3189,7 +3189,7 @@ snapshots:
       - tsx
       - yaml
 
-  tar@8.0.5: {}
+  tar@8.1.5: {}
 
   thenify-all@1.6.0:
     dependencies:

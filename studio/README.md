@@ -17,9 +17,10 @@ to the recorder. The editing preview uses at most 960×540 at 15 fps.
 
 Studio encodes an H.264/AAC feed once for its RTMP destinations. A local MP4
 shares that encode when its quality settings match. Each destination has a
-bounded packet queue and its own reconnect loop. When a destination stalls,
-it reconnects with fresh codec headers and a keyframe while the encoder,
-other publishers, and local recording continue.
+bounded packet queue and its own reconnect loop. After a stall, video
+destinations reconnect with fresh codec headers and a keyframe. The managed
+radio output queues only AAC and can restart on the next audio frame.
+Other publishers and local recordings keep running.
 
 ## Running it
 
@@ -124,10 +125,9 @@ the signal reaches ingest. **Go Live** opens the scheduled Missionnaire and
 connected YouTube broadcasts. Controls shows which destinations have confirmed
 they are live, separately from the encoder's connection status.
 
-Controls lists every destination with its own state — Connecting / Connected /
-Failed, and the host it is talking to. A destination that fails is named: with
-several destinations ffmpeg's `tee` reports which slave died, so YouTube
-refusing a key shows up against YouTube and the church stream carries on.
+Controls lists each destination's host and connection state. Each publisher
+reports its own failures, so a rejected YouTube key shows up against YouTube
+while the church stream carries on.
 
 ### Holding a destination back
 
@@ -154,19 +154,57 @@ Missionnaire radio output sends only audio; YouTube and local video recording
 retain their normal video settings. For a
 manual YouTube stream key, verify and end the broadcast in YouTube Studio.
 
-### Stream health
+### Stream health and recovery
 
-The fields OBS's Stats dock shows, sourced from ffmpeg:
+**Live** requires both a public confirmation and advancing media on that
+provider's output. If one output goes down, Controls shows its own status and
+retry countdown. Studio rechecks the provider when that output resumes. A
+public session can stay open during an interruption. **Stop** cancels retries.
+Studio only starts public destinations after the operator chooses **Go Live**.
+
+An interrupted RTMP output retries after 0.5, 1, 2, 4 and then 8 seconds.
+It keeps trying at that interval during a long outage. Ten seconds of healthy
+delivery reset the delay. A server returning 401 or 403 stops that output's
+retries. Check the account and stream key before restarting it.
+
+If a video output falls a second behind in its queue, Studio can skip late
+video frames on that connection until a fresh keyframe. Audio keeps its place
+in the queue. A full queue or six seconds without progress while new media
+arrives causes a reconnect. This preserves the shared encoder settings and
+local recording. Viewers may see a freeze or miss media during an outage.
+
+**Waiting for encoder** means Studio is waiting for fresh input. If capture
+stops or the shared encoder fails, Studio makes bounded restart attempts.
+The independent HQ and LQ recorder stays active through those attempts.
+If recovery fails, Studio finalizes that automatic recording and shows an
+error. A conventional local recording can split when the encoder restarts.
+
+Open **Stream details** to distinguish rendering and encoding issues from
+connection failures. Studio checks recent performance over consecutive
+windows. Sustained lag limits the editing preview in Studio Mode to 5 fps
+until performance recovers. Program keeps the selected frame rate.
 
 | Field                         | What it measures                                       |
 | ----------------------------- | ------------------------------------------------------ |
 | Dropped frames (encoder)      | Frames omitted while encoding                          |
 | Encoder backpressure events   | The capture encoder reached its input queue limit      |
 | Frames missed (rendering lag) | The Program canvas painted fewer frames than requested |
-| Encoder speed                 | Below 1.00× means encoding slower than real time       |
+| Recent encoder speed          | Below 1.00× means encoding slower than real time       |
+| Skipped video frames          | Frames omitted on one congested RTMP output            |
 
 Each destination shows its own connection state. Use Admin → Recordings →
 Live Monitor to verify that Missionnaire is receiving audible audio.
+
+Open **Settings → Network history** to review local connection events by day
+and output. Main outputs start with the preview signal. Held outputs start at
+Go Live. Numbers follow the order within each group. A single interruption
+can cause several errors. A recovery measures the time from the first failed
+attempt until that output resumes sending media.
+
+Use **Refresh** to check a running broadcast. Studio lists the latest 31 daily
+logs and reads up to the last 4 MiB or 2,000 network events for the selected
+day. A notice identifies partial totals. **Open log folder** gives access to
+the full logs. The history table omits URLs, stream keys and raw server messages.
 
 ## Destinations
 
@@ -358,8 +396,8 @@ Two differences to know about:
 
 - Standalone **Application audio** sources use ScreenCaptureKit on macOS.
   Windows window shares receive audio through the WebView2 picker.
-- `ffmpeg` must be on `PATH` (or in `FFMPEG_PATH`) — the bundled search paths
-  are the Homebrew/MacPorts ones.
+- Release installers include FFmpeg. For development without the bundled tools,
+  put `ffmpeg` on `PATH` or specify `FFMPEG_PATH`.
 
 Everything else — compositing, scenes, transitions, the mixer, RTMP output —
 is platform-independent.
@@ -387,15 +425,44 @@ is platform-independent.
   recordings. Ending the live in Admin also finalizes the cloud recording and
   tells connected Studio apps to finish local capture for that session.
 - In **Settings → Output → Recording**, choose Local (or local and cloud), then
-  select **Audio only (MP3)**, **Video with audio (MP4)**, or **Both**. Both writes
+  select **Audio only (MP3)**, **HQ + LQ audio (two MP3s)**,
+  **Video with audio (MP4)**, or **Both (MP3 + MP4)**. Both writes
   two files with the same name in `Movies/Missionnaire Studio` on macOS or
   `Videos/Missionnaire Studio` on Windows, ready to share once recording stops.
   With a scheduled session selected, local audio uses the session title as its
   filename in the recording folder. Repeat takes add a number before the extension.
-  Recording audio quality ranges from 96 to 320 kb/s; video has Compact, Standard,
+  Standard audio settings range from 96 to 320 kb/s. Video has Compact, Standard,
   and High presets at the canvas resolution. These settings are saved separately
   from streaming quality and apply to the next recording. Existing setups keep
   MP4 as their default. Cloud recording is still controlled separately.
+
+### Save HQ and LQ audio together
+
+In **Settings → Output**, choose **HQ + LQ audio (two MP3s)**, select the
+two bitrates and click **Apply**. Studio shows the approximate HQ file size
+per hour and the duration that fits under 16 MB at the selected LQ bitrate.
+Changes apply to the next manual or automatic recording. They leave the
+streaming and single-file recording settings unchanged.
+
+Studio uses the Admin session title when recording starts. A session called
+**Sermon Title** produces two MP3 files.
+
+- **HQ-Sermon Title.mp3** records the 48 kHz stereo Program mix at the
+  selected bitrate from 128 to 320 kb/s (default 320). MP3 uses lossy
+  compression. The HQ file can exceed 16 MB.
+- **LQ-Sermon Title.mp3** is a full-length mono copy of the finished HQ file.
+  Choose a bitrate from 8 to 96 kb/s (default 96). Studio lowers that rate
+  only when necessary to stay below 16,000,000 bytes. A 66-minute recording
+  at a requested 64 kb/s saves at 32 kb/s. Beyond about
+  4 hours 26 minutes even the lowest bitrate may exceed the limit. If export
+  fails, Studio keeps the HQ file and shows a warning. It never cuts audio
+  to make it fit.
+
+Keep Studio open until Controls reports the saved bitrates and any LQ
+reduction. Use **File → Open Recordings Folder** to find both files.
+Studio replaces invalid filename characters with underscores and uses a
+timestamp if there is no title. Repeat takes add the same number to both
+files, for example `HQ-Sermon Title (2).mp3` and `LQ-Sermon Title (2).mp3`.
 
 ## Checking it works
 

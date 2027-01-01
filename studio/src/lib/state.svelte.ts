@@ -231,6 +231,10 @@ interface QuickTransition {
 	durationMs: number | null;
 }
 
+export const HQ_BITRATES_KBPS = [128, 160, 192, 224, 256, 320];
+export const LQ_BITRATES_KBPS = [8, 16, 24, 32, 40, 48, 56, 64, 80, 96];
+export const LQ_LIMIT_BYTES = 16_000_000;
+
 export interface Settings {
 	mainSiteUrl: string;
 	adminSiteUrl: string;
@@ -258,9 +262,12 @@ export interface Settings {
 	/** Panel sizes the operator has dragged to. */
 	layout: Layout;
 	recordingMode: 'off' | 'local' | 'cloud' | 'both';
-	recordingFormat: 'audio' | 'video' | 'both';
+	recordingFormat: 'audio' | 'video' | 'both' | 'dual';
 	recordingVideoBitrateKbps: number;
 	recordingAudioBitrateKbps: number;
+	recordingHqBitrateKbps: number;
+	/** Maximum for the full-length sharing copy, which must fit under 16 MB. */
+	recordingLqBitrateKbps: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -288,7 +295,9 @@ export const DEFAULT_SETTINGS: Settings = {
 	recordingMode: 'off',
 	recordingFormat: 'video',
 	recordingVideoBitrateKbps: 3500,
-	recordingAudioBitrateKbps: 160
+	recordingAudioBitrateKbps: 160,
+	recordingHqBitrateKbps: 320,
+	recordingLqBitrateKbps: 96
 };
 
 export const id = () => Math.random().toString(36).slice(2, 10);
@@ -511,6 +520,12 @@ function load(): Persisted {
 			settings: {
 				...DEFAULT_SETTINGS,
 				...savedSettings,
+				recordingHqBitrateKbps:
+					HQ_BITRATES_KBPS.find((rate) => rate === saved.recordingHqBitrateKbps) ??
+					DEFAULT_SETTINGS.recordingHqBitrateKbps,
+				recordingLqBitrateKbps:
+					LQ_BITRATES_KBPS.find((rate) => rate === saved.recordingLqBitrateKbps) ??
+					DEFAULT_SETTINGS.recordingLqBitrateKbps,
 				quickTransitionShortcuts,
 				mainSiteUrl: (saved.mainSiteUrl ?? DEFAULT_SETTINGS.mainSiteUrl).replace(
 					/^https:\/\/missionnaire\.net\/?$/,

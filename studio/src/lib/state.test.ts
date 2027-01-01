@@ -210,3 +210,47 @@ it('restores hidden panels and default sizes without changing broadcast settings
 	expect(studio.settings.studioMode).toBe(mode);
 	studio.settings.layout = previous;
 });
+
+it('loads dual MP3 choices independently from the single audio and streaming rates', async () => {
+	let stored = JSON.stringify({
+		scenes: [{ id: 'a', name: 'A', layers: [] }],
+		settings: { recordingAudioBitrateKbps: 128, audioBitrateKbps: 160 }
+	});
+	vi.stubGlobal('localStorage', {
+		getItem: (key: string) => (key === 'missionnaire-studio-v1' ? stored : null),
+		setItem: (key: string, value: string) => {
+			if (key === 'missionnaire-studio-v1') stored = value;
+		}
+	});
+	async function load() {
+		vi.resetModules();
+		return import('./state.svelte');
+	}
+	try {
+		const original = await load();
+		const defaults = { recordingHqBitrateKbps: 320, recordingLqBitrateKbps: 96 };
+		expect(original.studio.settings).toMatchObject(defaults);
+		const draft = original.stageableSettings(original.studio.settings);
+		draft.recordingHqBitrateKbps = 224;
+		draft.recordingLqBitrateKbps = 32;
+		expect(original.studio.settings).toMatchObject(defaults);
+		Object.assign(original.studio.settings, draft);
+		original.persist();
+		const restored = await load();
+		expect(restored.studio.settings).toMatchObject({
+			recordingHqBitrateKbps: 224,
+			recordingLqBitrateKbps: 32,
+			recordingAudioBitrateKbps: 128,
+			audioBitrateKbps: 160
+		});
+		restored.studio.settings.recordingLqBitrateKbps = 777;
+		restored.persist();
+		expect((await load()).studio.settings).toMatchObject({
+			recordingHqBitrateKbps: 224,
+			recordingLqBitrateKbps: 96
+		});
+	} finally {
+		vi.unstubAllGlobals();
+		vi.resetModules();
+	}
+});

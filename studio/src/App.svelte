@@ -27,12 +27,14 @@
 	import TransitionBar from './components/TransitionBar.svelte';
 	import TransitionsDock from './components/TransitionsDock.svelte';
 	import { stopAppAudio } from './lib/appaudio.svelte';
+	import { audioExport } from './lib/audio-pair.svelte';
 	import { restoreSavedSources } from './lib/source-restore';
 	import {
 		broadcast,
 		checkPublicBroadcastEnd,
 		retryPublicBroadcast,
 		isStreaming,
+		mediaBusy,
 		startBroadcast,
 		stopBroadcast,
 		toggleManualRecording,
@@ -54,7 +56,7 @@
 	} from './lib/media.svelte';
 	import { Mixer, stripsToDrop } from './lib/mixer';
 	import { t } from './lib/i18n.svelte';
-	import { streamHealthIssue } from './lib/stream-health';
+	import { streamStatus } from './lib/stream-status';
 	import { clamp, splitWeights, type DockId } from './lib/layout';
 	import {
 		runAudioSelftest,
@@ -172,10 +174,9 @@
 		void listen<string>('studio://menu-error', (event) => (broadcast.error = event.payload)).then(
 			(unlisten) => (stopMenuErrorListener = unlisten)
 		);
-		void listen(
-			'studio://close-blocked',
-			() => (broadcast.error = t('error.stopBeforeClose'))
-		).then((unlisten) => (stopCloseListener = unlisten));
+		void listen('studio://close-blocked', () => {
+			if (!audioExport.pending) broadcast.error = t('error.stopBeforeClose');
+		}).then((unlisten) => (stopCloseListener = unlisten));
 		mixer = new Mixer();
 		selftestMixer(mixer);
 		mixer.setMonitor(studio.settings.monitorAudio);
@@ -237,12 +238,19 @@
 		})();
 
 		let lastFrames = frameCount();
+		let lastSample = performance.now();
 		const clock = setInterval(() => {
 			now = Date.now();
 			const frames = frameCount();
-			renderFps = frames - lastFrames;
+			const sample = performance.now();
+			const elapsed = (sample - lastSample) / 1000;
+			const painted = frames - lastFrames;
+			renderFps = elapsed > 0 ? Math.round(painted / elapsed) : 0;
+			if (broadcast.activeFps && broadcast.captureState === 'healthy') {
+				renderMissed += Math.max(0, Math.round(broadcast.activeFps * elapsed) - painted);
+			}
+			lastSample = sample;
 			lastFrames = frames;
-			if (isStreaming()) renderMissed += Math.max(0, studio.settings.fps - renderFps);
 		}, 1000);
 		void heartbeatStudio();
 		const heartbeat = setInterval(() => void heartbeatStudio(), 60_000);
@@ -493,7 +501,7 @@
 		// Refresh the expiring managed destination immediately before ffmpeg
 		// receives it; Studio may have been left open long before the service.
 		if (liveSession.operatorName) await refreshYouTubeStatus();
-		await startBroadcast(programCanvas, mixer?.audioTrack);
+		await startBroadcast(programCanvas, mixer?.audioTrack, undefined, mixer?.master);
 	}
 
 	const selectedLayer = $derived(
@@ -504,29 +512,26 @@
 			(session) => session._id === (liveSession.publicRun?.id ?? liveSession.selectedId)
 		) ?? null
 	);
+	const signal = $derived(streamStatus(broadcast, liveSession));
+	const publicLive = $derived(signal.label === 'status.live');
+	const showUptime = $derived(
+		signal.label === 'status.preview' ||
+			signal.label === 'controls.privateTestActive' ||
+			signal.label === 'status.signal' ||
+			signal.label === 'status.localOnly'
+	);
+	const targetFps = $derived(broadcast.activeFps ?? studio.settings.fps);
 	const health = $derived.by(() => {
-		const stats = broadcast.stats;
-		if (!isStreaming()) return { tone: 'idle', label: t('status.offline') };
-		if (broadcast.captureState === 'recovering') {
-			return { tone: 'warn', label: t('status.recoveringCapture') };
-		}
-		if (broadcast.targets.some((target) => target.state === 'reconnecting')) {
-			return { tone: 'warn', label: t('target.reconnecting') };
-		}
-		if (broadcast.targets.some((target) => target.state === 'failed')) {
-			return { tone: 'warn', label: t('target.failed') };
-		}
-		if (broadcast.phase === 'connecting' || !stats)
-			return { tone: 'idle', label: t('status.connecting') };
-		if (streamHealthIssue(stats, broadcast.captureState)) {
-			return { tone: 'warn', label: t('status.behind') };
-		}
-		return { tone: 'ok', label: t('status.stable') };
+		if (signal.warning) return t(signal.warning);
+		if (broadcast.performance.issue === 'render') return t('status.renderBehind');
+		if (broadcast.performance.issue === 'pipeline') return t('status.captureBehind');
+		if (broadcast.performance.issue === 'encoder') return t('status.behind');
+		return '';
 	});
 	// Program is a frozen snapshot in Studio Mode, so even edits to the same
 	// scene (visibility, crop, layout, properties) are valid takes.
 	const canTake = $derived(studio.settings.studioMode || studio.activeSceneId !== onAirSceneId());
-	const updateBlocked = $derived(isStreaming() || recording.startedAt !== null);
+	const updateBlocked = $derived(mediaBusy());
 	const updateStatusLabel = $derived.by(() => {
 		switch (appUpdate.phase) {
 			case 'available':
@@ -545,14 +550,6 @@
 		recording.startedAt ? Math.max(0, Math.floor((now - recording.startedAt) / 1000)) : 0
 	);
 	const durationLabel = (seconds: number) => new Date(seconds * 1000).toISOString().slice(11, 19);
-	const publicLive = $derived(
-		Boolean(
-			liveSession.publicRun &&
-			!liveSession.publicRun.isTest &&
-			(liveSession.publicDestinations.missionnaire.status === 'live' ||
-				(liveSession.publicRun.youtube && liveSession.publicDestinations.youtube.status === 'live'))
-		)
-	);
 	const publicDuration = $derived(
 		liveSession.activeStartedAt
 			? Math.max(0, Math.floor((now - liveSession.activeStartedAt) / 1000))
@@ -628,12 +625,13 @@
 					>{#if liveSession.activeStartedAt}{durationLabel(publicDuration)}{/if}</span
 				>
 			</span>
-		{:else if broadcast.phase === 'live'}
+		{:else if signal.label !== 'status.offline'}
 			<span
 				class="pointer-events-none flex items-center gap-2 bg-amber-500/10 px-2.5 py-0.5 text-[12px] font-semibold uppercase tracking-[0.14em] text-warning"
 			>
 				<span class="h-1.5 w-1.5 rounded-full bg-amber-400"></span>
-				{t('status.preview')} · {uptimeLabel(now)}
+				{t(signal.label)}{#if showUptime}
+					· {uptimeLabel(now)}{/if}
 			</span>
 		{/if}
 		{#if liveSession.operatorName}
@@ -646,15 +644,15 @@
 				{liveSession.operatorName} · Sign out
 			</button>
 		{/if}
-		<span
-			class="pointer-events-none {liveSession.operatorName
-				? ''
-				: 'ml-auto'} text-[12px] {health.tone === 'warn'
-				? 'text-warning'
-				: health.tone === 'ok'
-					? 'text-success'
-					: 'text-muted'}">{health.label}</span
-		>
+		<span class="pointer-events-none {liveSession.operatorName ? '' : 'ml-auto'} text-[12px]">
+			{#if health}
+				<span class="text-warning">{health}</span>
+			{:else if publicLive || showUptime}
+				<span class="text-success">{t('status.stable')}</span>
+			{:else if signal.label === 'status.offline'}
+				<span class="text-muted">{t('status.offline')}</span>
+			{/if}
+		</span>
 	</header>
 
 	{#if broadcast.error}
@@ -713,7 +711,7 @@
 					sceneId={onAirSceneId}
 					program={true}
 					editable={!studio.settings.studioMode}
-					live={broadcast.phase === 'live'}
+					live={publicLive}
 					oncanvas={(canvas) => (programCanvas = canvas)}
 				/>
 			</div>
@@ -814,10 +812,11 @@
 			onRecord={async () => {
 				if (!programCanvas) return;
 				await mixer?.resume();
-				await toggleManualRecording(programCanvas, mixer?.audioTrack);
+				await toggleManualRecording(programCanvas, mixer?.audioTrack, mixer?.master);
 			}}
 			onSelectSession={() => (dialog = 'live-session')}
 			{renderMissed}
+			{now}
 		/>
 	</div>
 
@@ -829,7 +828,7 @@
 			<span
 				class="h-1.5 w-1.5 rounded-full {publicLive
 					? 'bg-red-500'
-					: broadcast.phase === 'live'
+					: signal.label !== 'status.offline'
 						? 'bg-amber-400'
 						: 'bg-fg/20'}"
 			></span>
@@ -842,9 +841,9 @@
 				{#if selectedLiveSession}<span class="max-w-80 truncate font-body text-fg/70"
 						>{selectedLiveSession.title}</span
 					>{/if}
-			{:else if broadcast.phase === 'live'}
-				<span class="text-warning">{t('status.preview')}</span>
-				{uptimeLabel(now)}
+			{:else if signal.label !== 'status.offline'}
+				<span class="text-warning">{t(signal.label)}</span>
+				{#if showUptime}{uptimeLabel(now)}{/if}
 			{:else}
 				{t('status.offline')}
 			{/if}
@@ -858,15 +857,15 @@
 		>
 		{#if recording.startedAt}<span class="text-danger">REC {durationLabel(recordingDuration)}</span
 			>{/if}
-		<span class={renderFps > 0 && renderFps < studio.settings.fps - 5 ? 'text-warning' : ''}>
-			{t('status.fps', { actual: renderFps, target: studio.settings.fps })}
+		<span class={broadcast.performance.issue === 'render' ? 'text-warning' : ''}>
+			{t('status.fps', { actual: renderFps, target: targetFps })}
 		</span>
 		{#if broadcast.stats}
 			<span>{t('status.bitrate', { kbps: Math.round(broadcast.stats.bitrate_kbps) })}</span>
-			<span class={broadcast.stats.dropped_frames > 0 ? 'text-warning' : ''}>
+			<span class={broadcast.performance.issue === 'encoder' ? 'text-warning' : ''}>
 				{t('status.dropped', { count: broadcast.stats.dropped_frames })}
 			</span>
-			<span class={broadcast.stats.backpressure_events > 0 ? 'text-warning' : ''}>
+			<span class={broadcast.performance.issue === 'pipeline' ? 'text-warning' : ''}>
 				{t('status.backpressure', { count: broadcast.stats.backpressure_events })}
 			</span>
 		{/if}

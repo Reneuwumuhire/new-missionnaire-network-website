@@ -62,6 +62,14 @@ const MEDIA_KINDS: Layer['kind'][] = ['camera', 'screen', 'image', 'video'];
 /** Diagnostics: frames painted on the broadcast canvas. */
 export const frameCount = () => frames;
 
+let previewThrottled = false;
+
+/** Save compositing work on the editor canvas only. Program feeds the
+ * broadcast and recording and must keep its configured frame rate. */
+export function setPreviewThrottled(enabled: boolean) {
+	previewThrottled = enabled;
+}
+
 const pinnedIds = (scene?: Scene | null) => scene?.layers.map((layer) => layer.mediaHandleId) ?? [];
 
 /** Freeze both serialisable layer settings and the live media generation. */
@@ -544,9 +552,15 @@ export function startRenderLoop(
 	let timerId: ReturnType<typeof setTimeout> | undefined;
 	let last = 0;
 
+	function frameInterval() {
+		const requested = fps();
+		const rate = !withTransition && previewThrottled ? Math.min(5, requested) : requested;
+		return 1000 / Math.max(1, rate);
+	}
+
 	const tick = (now: number) => {
 		if (stopped) return;
-		const interval = 1000 / Math.max(1, fps());
+		const interval = frameInterval();
 		const elapsed = now - last + 1;
 		if (elapsed >= interval) {
 			// Use the same 1 ms tolerance to advance the schedule so an early
@@ -561,7 +575,7 @@ export function startRenderLoop(
 	function schedule() {
 		if (stopped) return;
 		if (document.visibilityState === 'hidden') {
-			timerId = setTimeout(() => tick(performance.now()), 1000 / Math.max(1, fps()));
+			timerId = setTimeout(() => tick(performance.now()), frameInterval());
 		} else {
 			rafId = requestAnimationFrame(tick);
 		}

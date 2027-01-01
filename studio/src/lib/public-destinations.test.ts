@@ -23,6 +23,7 @@ import {
 	broadcast,
 	goLivePublic,
 	retryPublicBroadcast,
+	stopHeld,
 	startBroadcast,
 	stopBroadcast
 } from './broadcast.svelte';
@@ -256,6 +257,22 @@ it('automatically retries a pending public start with backoff, then stops retryi
 		expect(
 			vi.mocked(invoke).mock.calls.filter(([command]) => command === 'start_stream')
 		).toHaveLength(1);
+		// The other publisher stays live throughout this outage.
+		const signal = (state: string) =>
+			listeners.get('stream://target')?.({
+				payload: { group: 'main', runId: 1, index: 0, state, reason: '' }
+			});
+		signal('live');
+		await vi.waitFor(() => expect(liveSession.publicBusy).toBe(false));
+		signal('reconnecting');
+		sourceActive = false;
+		signal('live');
+		expect(broadcast.phase).toBe('live');
+		expect(liveSession.publicDestinations.missionnaire.status).toBe('unknown');
+		await vi.waitFor(() => expect(liveSession.publicBusy).toBe(false));
+		expect(liveSession.publicDestinations.missionnaire.status).toBe('waiting');
+		expect(liveSession.publicDestinations.youtube.status).toBe('live');
+		expect(actions.filter((action) => action === 'go-live')).toHaveLength(1);
 		await stopBroadcast();
 		expect(broadcast.publicAutoRetry).toBe(false);
 		const stopped = actions.length;
@@ -265,6 +282,93 @@ it('automatically retries a pending public start with backoff, then stops retryi
 		await stopBroadcast();
 		studio.destinations = previousDestinations;
 		studio.settings.recordingMode = previousRecordingMode;
+		liveSession.sessions = previousSessions;
+		vi.unstubAllGlobals();
+	}
+});
+
+it('reconfirms a recovered provider even if an older read is still in flight', async () => {
+	missionnaire = 'live';
+	youtube = 'live';
+	await refreshPublicDestinations();
+	const destinations = liveSession.publicDestinations;
+	expect(destinations.youtube.status).toBe('live');
+	let release!: (status: string) => void;
+	const stale = new Promise<string>((resolve) => (release = resolve));
+	vi.mocked(invoke).mockImplementationOnce(() => stale);
+	const reading = refreshPublicDestinations('youtube');
+	void refreshPublicDestinations('youtube');
+	expect(destinations.youtube.status).toBe('unknown');
+	youtube = 'liveStarting';
+	release(JSON.stringify({ status: 'live' }));
+	await reading;
+	await vi.waitFor(() => expect(liveSession.publicBusy).toBe(false));
+	expect(destinations.youtube.status).toBe('waiting');
+	expect(destinations.missionnaire.status).toBe('live');
+	expect(actions.filter((action) => action === 'session-status')).toHaveLength(1);
+	expect(actions.filter((action) => action === 'broadcast-status')).toHaveLength(2);
+});
+
+it('reattaches a failed held group after public confirmation and honors Stop Held', async () => {
+	class Capture extends EventTarget {
+		static isTypeSupported = () => true;
+		state = 'inactive';
+		start() {
+			this.state = 'recording';
+		}
+		stop() {
+			this.state = 'inactive';
+			this.dispatchEvent(new Event('stop'));
+		}
+	}
+	vi.stubGlobal('MediaRecorder', Capture);
+	const previous = studio.destinations;
+	const previousSessions = liveSession.sessions;
+	const previousMode = studio.settings.recordingMode;
+	const original = vi.mocked(invoke).getMockImplementation()!;
+	liveSession.publicRun = null;
+	liveSession.sessions = [{ ...service, youtube_url: undefined }];
+	studio.settings.recordingMode = 'off';
+	studio.destinations = [
+		{
+			id: 'held',
+			name: 'Held',
+			url: 'rtmp://localhost/live',
+			key: 'test',
+			enabled: true,
+			hold: true
+		}
+	];
+	let attempts = 0;
+	vi.mocked(invoke).mockImplementation(async (command, args) => {
+		if (command === 'start_stream') {
+			if ((args as { group: string }).group === 'held' && ++attempts === 1) throw new Error('Busy');
+			return { runId: attempts + 1, command: [], localRecordingPath: null };
+		}
+		if (command === 'studio_live_post' || command === 'studio_youtube_post')
+			return original(command, args);
+	});
+	try {
+		const canvas = { captureStream: () => ({ getVideoTracks: () => [] }) };
+		await startBroadcast(canvas as never, undefined, [
+			{ name: 'Main', url: 'rtmp://localhost/live', missionnaire: true }
+		]);
+		listeners.get('stream://target')?.({
+			payload: { group: 'main', runId: 1, index: 0, state: 'live' }
+		});
+		await goLivePublic();
+		expect(broadcast.targets[1]).toMatchObject({ group: 'held', state: 'failed' });
+		await retryPublicBroadcast(Date.now() + 6000);
+		expect(attempts).toBe(2);
+		expect(broadcast.heldLive).toBe(true);
+		expect(actions.filter((action) => action === 'start')).toHaveLength(1);
+		await stopHeld();
+		await retryPublicBroadcast(Date.now() + 60000);
+		expect(attempts).toBe(2);
+	} finally {
+		await stopBroadcast();
+		studio.destinations = previous;
+		studio.settings.recordingMode = previousMode;
 		liveSession.sessions = previousSessions;
 		vi.unstubAllGlobals();
 	}

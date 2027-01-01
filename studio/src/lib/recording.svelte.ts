@@ -1,5 +1,6 @@
 import { controlCloudRecording, liveSession, type RecordingSession } from './live-session.svelte';
 import { studio } from './state.svelte';
+import { t } from './i18n.svelte';
 
 export const recording = $state({
 	cloud: false,
@@ -85,8 +86,8 @@ export function stopCloudRecording(session?: RecordingSession) {
 		})
 		.catch((error) => {
 			const message = String(error);
-			recording.error = /Route POST:\/stop\/[^/]+\/drain not found/.test(message)
-				? 'The cloud recorder is still running. Stop it from Admin → Recordings.'
+			recording.error = /Route POST:\/stop\/[^/\s]+(?:\/drain)? not found/.test(message)
+				? t('recording.checkCloudStop')
 				: message;
 		})
 		.finally(() => {

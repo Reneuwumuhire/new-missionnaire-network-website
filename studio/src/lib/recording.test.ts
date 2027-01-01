@@ -59,13 +59,16 @@ describe('cloud recording controls', () => {
 		expect(recording.error).toBeNull();
 	});
 
-	it('keeps cloud stop available and points to Admin when the recorder lacks the drain route', async () => {
-		controlCloudRecording.mockRejectedValue(new Error('Route POST:/stop/rec/drain not found'));
-		await stopCloudRecording();
-		expect(recording.cloud).toBe(true);
-		expect(recording.cloudPending).toBe(false);
-		expect(recording.error).toContain('Admin → Recordings');
-	});
+	it.each(['/stop/rec/drain', '/stop/rec'])(
+		'points to Admin when the recorder lacks %s',
+		async (route) => {
+			controlCloudRecording.mockRejectedValue(new Error(`Route POST:${route} not found`));
+			await stopCloudRecording();
+			expect(recording.cloud).toBe(true);
+			expect(recording.cloudPending).toBe(false);
+			expect(recording.error).toContain('Admin → Recordings');
+		}
+	);
 
 	it('keeps the recording ID and warns when the ending could not be confirmed', async () => {
 		controlCloudRecording.mockResolvedValue({ id: 'admin-recording', tailComplete: false });

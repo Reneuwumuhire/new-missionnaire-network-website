@@ -65,7 +65,7 @@
 	},
 	"pnpm": {
 		"overrides": {
-			"@mapbox/node-pre-gyp>tar": "8.0.5",
+			"@mapbox/node-pre-gyp>tar": "8.1.5",
 			"cookie": "^2.0.1",
 			"eslint>cross-spawn": "7.1.1",
 			"geoip-country>ip-address": "10.3.1",
