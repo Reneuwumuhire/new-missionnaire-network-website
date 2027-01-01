@@ -17,6 +17,7 @@
 	import {
 		destinationPlatform,
 		destinationUrl,
+		LQ_LIMIT_BYTES,
 		programScene,
 		requiresYouTubeGoLive,
 		studio
@@ -104,11 +105,19 @@
 		)
 	);
 	const requiredBytes = $derived(
-		requiredRecordingBytes(
-			studio.settings.recordingFormat === 'audio' ? 0 : studio.settings.recordingVideoBitrateKbps,
-			studio.settings.recordingAudioBitrateKbps *
-				(studio.settings.recordingFormat === 'both' ? 2 : 1)
-		)
+		studio.settings.recordingFormat === 'dual'
+			? requiredRecordingBytes(0, studio.settings.recordingHqBitrateKbps) +
+					Math.min(
+						LQ_LIMIT_BYTES,
+						requiredRecordingBytes(0, studio.settings.recordingLqBitrateKbps)
+					)
+			: requiredRecordingBytes(
+					studio.settings.recordingFormat === 'audio'
+						? 0
+						: studio.settings.recordingVideoBitrateKbps,
+					studio.settings.recordingAudioBitrateKbps *
+						(studio.settings.recordingFormat === 'both' ? 2 : 1)
+				)
 	);
 
 	const checks = $derived(

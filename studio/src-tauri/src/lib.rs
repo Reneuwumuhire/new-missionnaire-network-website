@@ -1,4 +1,5 @@
 mod appaudio;
+mod audio_pair;
 mod diagnostics;
 mod fetch;
 mod ffmpeg;
@@ -6,6 +7,7 @@ mod publisher;
 mod local_media;
 mod reference;
 mod service_files;
+mod share_copy;
 mod window_capture;
 
 use ffmpeg::{Encoder, FfmpegInfo, StreamConfig};
@@ -54,6 +56,11 @@ fn open_folder(folder: &std::path::Path) -> Result<(), String> {
 #[tauri::command]
 fn open_logs_folder(logs: State<'_, diagnostics::Logs>) -> Result<(), String> {
 	open_folder(logs.directory())
+}
+
+#[tauri::command(async)]
+fn network_history(logs: State<'_, diagnostics::Logs>, date: Option<String>) -> Result<diagnostics::NetworkHistory, String> {
+	logs.network_history(date.as_deref()).map_err(|error| error.to_string())
 }
 
 fn notify_close_blocked(app: &AppHandle) {
@@ -771,6 +778,7 @@ pub fn run() {
 		.manage(InterfaceZoom::default())
 		.manage(Encoder::default())
 		.manage(ManualRecorder::default())
+		.manage(audio_pair::AudioPairs::default())
 		.manage(appaudio::Capture::default())
 		.manage(window_capture::Capture::default())
 		.manage(fetch::Streams::default())
@@ -940,6 +948,10 @@ pub fn run() {
 			check_ffmpeg,
 			recording_space,
 			open_logs_folder,
+			network_history,
+			audio_pair::start_audio_pair,
+			audio_pair::push_audio_pair,
+			audio_pair::finish_audio_pair,
 			studio_device_info,
 			extract_reference_features,
 			start_stream,
@@ -983,6 +995,7 @@ pub fn run() {
 						.try_state::<Encoder>()
 						.is_some_and(|encoder| encoder.is_running())
 						|| window.app_handle().try_state::<ManualRecorder>().is_some_and(|rec| rec.0.is_running())
+						|| window.app_handle().try_state::<audio_pair::AudioPairs>().is_some_and(|rec| rec.busy())
 					{
 						api.prevent_close();
 						notify_close_blocked(window.app_handle());
@@ -1013,6 +1026,7 @@ pub fn run() {
 					.try_state::<Encoder>()
 					.is_some_and(|encoder| encoder.is_running())
 					|| app.try_state::<ManualRecorder>().is_some_and(|rec| rec.0.is_running())
+					|| app.try_state::<audio_pair::AudioPairs>().is_some_and(|rec| rec.busy())
 				{
 					api.prevent_exit();
 					notify_close_blocked(app);

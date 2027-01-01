@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { isStreaming, manualRecording } from '../lib/broadcast.svelte';
+	import { broadcast, isStreaming, manualRecording } from '../lib/broadcast.svelte';
 	import { startRenderLoop } from '../lib/compositor';
 	import { applyDrag, cursorForHandle, FULL_FRAME, hitHandle, type Handle } from '../lib/geom';
 	import { activeScene, persist, studio } from '../lib/state.svelte';
@@ -47,7 +47,9 @@
 			) {
 				return 1;
 			}
-			return program ? studio.settings.fps : Math.min(studio.settings.fps, 15);
+			return program
+				? (broadcast.activeFps ?? studio.settings.fps)
+				: Math.min(studio.settings.fps, 15);
 		});
 	});
 

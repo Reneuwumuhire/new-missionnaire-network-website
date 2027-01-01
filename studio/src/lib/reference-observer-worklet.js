@@ -1,6 +1,4 @@
-// Batches a captured display's audio into 100 ms stereo blocks for reference
-// matching. Its output stays silent: the real signal already travels through
-// the mixer's stream node, so copying it here would play it twice.
+// A silent 100 ms stereo tap for reference matching and the HQ MP3 encoder.
 
 const FRAMES_PER_BLOCK = sampleRate / 10;
 
@@ -9,9 +7,16 @@ class ReferenceObserver extends AudioWorkletProcessor {
 		super();
 		this.block = new Float32Array(FRAMES_PER_BLOCK * 2);
 		this.offset = 0;
+		this.port.onmessage = ({ data }) => {
+			if (data !== 'finish' || !this.block) return;
+			if (this.offset) this.port.postMessage(this.block.slice(0, this.offset));
+			this.block = null;
+			this.port.postMessage(null);
+		};
 	}
 
 	process(inputs) {
+		if (!this.block) return false;
 		const input = inputs[0];
 		const left = input?.[0];
 		if (!left) return true;

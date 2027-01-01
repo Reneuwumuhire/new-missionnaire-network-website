@@ -84,6 +84,7 @@ pub struct StreamStats {
 	pub bitrate_kbps: f64,
 	pub out_time_ms: u64,
 	pub dropped_frames: u64,
+	pub duplicated_frames: u64,
 	pub speed: f64,
 	/// Encoded bytes produced so far, before network congestion or retries.
 	pub total_bytes: u64,
@@ -94,8 +95,8 @@ pub struct StreamStats {
 impl StreamStats {
 	fn diagnostic_summary(&self) -> String {
 		format!(
-			"frames={}, fps={:.1}, speed={:.2}, dropped_frames={}, capture_backpressure={}, output_ms={}",
-			self.frames, self.fps, self.speed, self.dropped_frames, self.backpressure_events, self.out_time_ms,
+			"frames={}, fps={:.1}, speed={:.2}, dropped_frames={}, duplicated_frames={}, capture_backpressure={}, output_ms={}",
+			self.frames, self.fps, self.speed, self.dropped_frames, self.duplicated_frames, self.backpressure_events, self.out_time_ms,
 		)
 	}
 }
@@ -316,7 +317,7 @@ fn video_args(cfg: &StreamConfig, windows_codec: Option<&str>) -> Vec<String> {
 }
 
 fn build_args_with_path(cfg: &StreamConfig, local_path: Option<&str>, windows_codec: Option<&str>) -> Result<Vec<String>, String> {
-	if cfg.targets.is_empty() && local_path.is_none() {
+	if cfg.targets.is_empty() && local_path.is_none() && !cfg.feed_held {
 		return Err("Aucune destination activée".into());
 	}
 	for target in &cfg.targets {
@@ -650,9 +651,10 @@ fn apply_progress(stats: &mut StreamStats, line: &str) -> bool {
 			if let Ok(time) = value.parse::<u64>() { stats.out_time_ms = time / 1000; }
 		}
 		"drop_frames" => stats.dropped_frames = value.parse().unwrap_or(stats.dropped_frames),
+		"dup_frames" => stats.duplicated_frames = value.parse().unwrap_or(stats.duplicated_frames),
 		"total_size" => stats.total_bytes = value.parse().unwrap_or(stats.total_bytes),
 		"speed" => stats.speed = value.trim_end_matches('x').parse().unwrap_or(stats.speed),
-		"out_time_ms" | "out_time" | "dup_frames" | "stream_0_0_q" | "stream_1_0_q" | "progress" => {}
+		"out_time_ms" | "out_time" | "stream_0_0_q" | "stream_1_0_q" | "progress" => {}
 		_ => return false,
 	}
 	true
@@ -669,21 +671,24 @@ impl Drop for RecordingReservation {
 	}
 }
 
-fn reserve_session_recording(root: &Path, title: &str, extension: &str) -> std::io::Result<Option<RecordingReservation>> {
+pub(crate) fn recording_name(title: &str) -> Option<String> {
 	let mut name = String::new();
 	for ch in title.chars() {
 		if name.len() + ch.len_utf8() > 220 { break; }
 		name.push(if ch.is_control() || r#"<>:"/\|?*"#.contains(ch) { '_' } else { ch });
 	}
 	let name = name.trim_end_matches([' ', '.']);
-	if name.trim().is_empty() { return Ok(None); }
+	if name.trim().is_empty() { return None; }
 	let device = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
 	let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
 		|| (device.starts_with("COM") || device.starts_with("LPT"))
 			&& device[3..].chars().count() == 1
 			&& device[3..].contains(|ch: char| matches!(ch, '0'..='9' | '¹' | '²' | '³'));
-	let name = if reserved { format!("_{name}") } else { name.to_owned() };
+	Some(if reserved { format!("_{name}") } else { name.to_owned() })
+}
 
+fn reserve_session_recording(root: &Path, title: &str, extension: &str) -> std::io::Result<Option<RecordingReservation>> {
+	let Some(name) = recording_name(title) else { return Ok(None); };
 	// Reserve both outputs before ffmpeg starts so simultaneous takes cannot overwrite them.
 	'takes: for take in 1.. {
 		let stem = if take == 1 { name.clone() } else { format!("{name} ({take})") };
@@ -887,6 +892,7 @@ mod tests {
 	fn recording_can_feed_a_held_output_without_an_immediate_destination() {
 		let mut c = cfg(&[]);
 		c.feed_held = true;
+		assert!(build_args(&c).unwrap().contains(&"pipe:1".to_string()));
 		let args = build_args_with_path(&c, Some("/tmp/recording.mp4"), None).unwrap();
 		assert!(args.contains(&"pipe:1".to_string()));
 		c.feed_held = false;
@@ -934,9 +940,10 @@ mod tests {
 		assert!(apply_progress(&mut stats, "fps=24.5"));
 		assert!(apply_progress(&mut stats, "speed=0.82x"));
 		assert!(apply_progress(&mut stats, "drop_frames=3"));
+		assert!(apply_progress(&mut stats, "dup_frames=1001"));
 		stats.backpressure_events = 2;
 		assert_eq!(stats.diagnostic_summary(),
-			"frames=25, fps=24.5, speed=0.82, dropped_frames=3, capture_backpressure=2, output_ms=123");
+			"frames=25, fps=24.5, speed=0.82, dropped_frames=3, duplicated_frames=1001, capture_backpressure=2, output_ms=123");
 		assert!(apply_progress(&mut stats, "progress=continue"));
 		assert!(!apply_progress(&mut stats, "[ffmpeg] cannot write recording"));
 	}

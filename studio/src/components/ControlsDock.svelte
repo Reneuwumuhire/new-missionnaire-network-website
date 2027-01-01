@@ -6,13 +6,13 @@
 		goLivePublic,
 		isStreaming,
 		manualRecording,
-		stopBroadcast
+		stopBroadcast,
+		type TargetStatus
 	} from '../lib/broadcast.svelte';
 	import { setStudioMode } from '../lib/compositor';
 	import Dock from './Dock.svelte';
-	import Icon from './Icon.svelte';
-	import { t } from '../lib/i18n.svelte';
-	import { streamHealthIssue } from '../lib/stream-health';
+	import { i18n, t } from '../lib/i18n.svelte';
+	import { outputReason, streamStatus } from '../lib/stream-status';
 	import { destinationUrl, requiresYouTubeGoLive, studio } from '../lib/state.svelte';
 	import {
 		connectYouTube,
@@ -23,6 +23,7 @@
 	} from '../lib/live-session.svelte';
 	import type { PublicStatus } from '../lib/public-destinations';
 	import { recording, recordsLocal } from '../lib/recording.svelte';
+	import { audioExport } from '../lib/audio-pair.svelte';
 
 	let {
 		width,
@@ -32,6 +33,7 @@
 		onRecord,
 		onSelectSession,
 		confirmStop,
+		now,
 		/** Frames the compositor failed to paint on time — OBS's rendering lag. */
 		renderMissed
 	}: {
@@ -42,6 +44,7 @@
 		onRecord: () => void;
 		onSelectSession: () => void;
 		confirmStop: boolean;
+		now: number;
 		renderMissed: number;
 	} = $props();
 
@@ -59,8 +62,9 @@
 	const publicNames: (keyof typeof destinations)[] = $derived(
 		publicRun?.youtube ? ['missionnaire', 'youtube'] : ['missionnaire']
 	);
+	const signal = $derived(streamStatus(broadcast, liveSession));
 	const canGoLive = $derived(
-		broadcast.phase === 'live' &&
+		broadcast.canPublish &&
 			!broadcast.stopping &&
 			!publicRun?.ending &&
 			(!publicRun ||
@@ -89,13 +93,16 @@
 	);
 
 	const stats = $derived(broadcast.stats);
-	const healthIssue = $derived(streamHealthIssue(stats, broadcast.captureState));
 	const healthMessage = $derived.by(() => {
-		if (healthIssue === 'capture') return t('health.captureRecovering');
-		if (healthIssue === 'pipeline') return t('health.congested');
-		if (healthIssue === 'encoder') return t('health.encoderSlow');
+		if (broadcast.captureState === 'recovering') return t('health.captureRecovering');
+		if (broadcast.performance.issue === 'pipeline') return t('health.congested');
+		if (broadcast.performance.issue === 'encoder') return t('health.encoderSlow');
+		if (broadcast.performance.issue === 'render') return t('health.renderSlow');
 		return '';
 	});
+	const needsAttention = $derived(
+		healthMessage || signal.warning || broadcast.targets.some((target) => target.state !== 'live')
+	);
 	let copiedTestLink = $state(false);
 	let confirmRemoteEnd = $state(false);
 	function endRemote() {
@@ -115,17 +122,15 @@
 		setTimeout(() => (copiedTestLink = false), 1500);
 	}
 
-	function label(state: string): string {
-		if (state === 'live') return t('target.live');
-		if (state === 'failed') return t('target.failed');
-		if (state === 'reconnecting') return t('target.reconnecting');
-		return t('target.connecting');
+	function label(target: TargetStatus): string {
+		if (target.state === 'live' && target.congested) return t('target.congested');
+		return t(`target.${target.state}`);
 	}
 
-	function dot(state: string): string {
-		if (state === 'live') return 'bg-emerald-400';
-		if (state === 'failed') return 'bg-red-500';
-		return 'animate-pulse bg-amber-400';
+	function retryLabel(target: TargetStatus): string {
+		const count = target.attempt;
+		const seconds = Math.ceil(((target.retryAt ?? 0) - now) / 1000);
+		return seconds > 0 ? t('target.retryIn', { count, seconds }) : t('target.retryNow', { count });
 	}
 </script>
 
@@ -183,14 +188,58 @@
 				{t('controls.starting')}
 			{:else if isStreaming() && confirmStop}
 				{t('controls.confirmStop')}
-			{:else if broadcast.phase === 'connecting'}
-				{t('controls.reaching')}
-			{:else if broadcast.phase === 'live'}
-				{t(publicRun ? 'controls.stopStreaming' : 'controls.stopPreviewSignal')}
+			{:else if isStreaming()}
+				{t(
+					signal.label === 'status.localOnly'
+						? 'controls.stopRecording'
+						: publicRun
+							? 'controls.stopStreaming'
+							: 'controls.stopPreviewSignal'
+				)}
 			{:else}
 				{t('controls.startStreaming')}
 			{/if}
 		</button>
+		{#if isStreaming() && !broadcast.stopping}
+			{#if healthMessage}
+				<p role="status" class="text-[12px] leading-snug text-warning">
+					{healthMessage}
+					{#if broadcast.performance.issue && studio.settings.studioMode}
+						{t('health.previewLimited')}
+					{/if}
+				</p>
+			{/if}
+			{#if broadcast.captureState === 'healthy'}
+				{#each broadcast.targets as target, index (index)}
+					{#if target.state !== 'live' || target.congested}
+						{@const reason = outputReason(target.reason)}
+						<p
+							class="break-words text-[12px] leading-snug {target.state === 'failed'
+								? 'text-danger'
+								: 'text-warning'}"
+						>
+							<strong>{target.name}</strong> · {label(target)}
+							{#if target.state === 'reconnecting' && target.attempt}
+								<span class="block tabular-nums">{retryLabel(target)}</span>
+							{/if}
+							{#if reason && (target.state === 'failed' || target.state === 'reconnecting')}
+								<span class="block text-muted">{t(reason)}</span>
+							{/if}
+						</p>
+					{:else if target.resumedAt && now - target.resumedAt < 8000}
+						<p role="status" class="break-words text-[12px] text-success">
+							<strong>{target.name}</strong> · {target.reconnectMs === null
+								? t('target.live')
+								: t('target.resumed', {
+										seconds: (target.reconnectMs / 1000).toLocaleString(i18n.locale, {
+											maximumFractionDigits: 1
+										})
+									})}
+						</p>
+					{/if}
+				{/each}
+			{/if}
+		{/if}
 		{#if canGoLive}
 			<button
 				class="flex h-10 w-full items-center justify-center gap-2 bg-red-600 text-[13px] font-semibold text-white transition-colors hover:bg-red-700 disabled:cursor-wait disabled:opacity-50"
@@ -217,12 +266,13 @@
 			</button>
 		{/if}
 		{#if publicRun}
-			{#if broadcast.publicAutoRetry && !publicRun.ending && publicNames.some((name) => destinations[name].status !== 'live')}
+			{#if broadcast.canPublish && broadcast.publicAutoRetry && !publicRun.ending && publicNames.some((name) => destinations[name].status !== 'live')}
 				<p class="text-[12px] text-warning">{t('controls.publicAutoRetryHint')}</p>
 			{/if}
 			<div class="space-y-1 border border-ink-700 p-2 text-[12px]" aria-live="polite">
 				{#each publicNames as name (name)}
 					{@const destination = destinations[name]}
+					{@const sessionOnly = destination.status === 'live' && !signal[name]}
 					{@const youtubeStarting =
 						name === 'youtube' &&
 						broadcast.publishing &&
@@ -234,17 +284,19 @@
 						<span
 							class={destination.error
 								? 'text-danger'
-								: destination.status === 'live'
+								: signal[name]
 									? 'text-success'
-									: youtubeStarting
+									: youtubeStarting || sessionOnly
 										? 'text-warning'
 										: 'text-muted'}
 						>
-							{publicRun.isTest && destination.status === 'live'
-								? t('controls.privateTestActive')
-								: youtubeStarting
-									? t('controls.youtubePreparing')
-									: t(publicLabels[destination.status])}
+							{sessionOnly
+								? t('controls.sessionOpen')
+								: publicRun.isTest && destination.status === 'live'
+									? t('controls.privateTestActive')
+									: youtubeStarting
+										? t('controls.youtubePreparing')
+										: t(publicLabels[destination.status])}
 						</span>
 					</div>
 					{#if destination.error}<p class="break-words leading-snug text-danger">
@@ -336,6 +388,25 @@
 				{manualRecording.path.split(/[/\\]/).at(-1)}
 			</p>
 		{/if}
+		{#if audioExport.error}
+			<p role="status" class="text-xs text-danger">{audioExport.error}</p>
+		{/if}
+		{#if audioExport.pending}
+			<p role="status" class="text-xs text-muted">{t('recording.pairSaving')}</p>
+		{:else if audioExport.saved && !audioExport.error}
+			{@const saved = audioExport.saved}
+			<div role="status" class="space-y-0.5 text-xs">
+				<p class="truncate text-success" title={saved.path}>
+					{t('recording.pairSaved', { name: saved.path.split(/[/\\]/).at(-1) ?? '' })}
+				</p>
+				<p class="text-muted">HQ {saved.hqKbps} kb/s · LQ {saved.lqKbps} kb/s</p>
+				{#if saved.lqKbps < saved.requestedLqKbps}
+					<p class="text-muted">
+						{t('recording.lqReduced', { requested: saved.requestedLqKbps, actual: saved.lqKbps })}
+					</p>
+				{/if}
+			</div>
+		{/if}
 	</div>
 
 	<div class="grid grid-cols-2 gap-1.5 border-t border-ink-700 p-2">
@@ -366,7 +437,7 @@
 		<details class="border-t border-ink-700">
 			<summary class="cursor-pointer px-2 py-2 text-[12px] text-muted hover:text-fg">
 				{t('controls.streamDetails')}
-				{#if healthIssue || broadcast.targets.some((target) => target.state === 'failed' || target.state === 'reconnecting')}
+				{#if needsAttention}
 					<span class="ml-1 text-warning">{t('health.attention')}</span>
 				{/if}
 			</summary>
@@ -385,21 +456,22 @@
 			<!-- ── Per-destination connection state ───────────────── -->
 			{#if broadcast.targets.length > 0}
 				<div class="border-t border-ink-700 px-2 py-2">
-					{#each broadcast.targets as target (target.name + target.host)}
-						<div class="flex items-center gap-2" title={target.reason ?? ''}>
-							<span class="h-1.5 w-1.5 shrink-0 rounded-full {dot(target.state)}"></span>
+					{#each broadcast.targets as target, index (index)}
+						<div class="flex items-center gap-2">
 							<span class="min-w-0 flex-1 truncate text-[12px] text-fg/75">{target.name}</span>
 							<span
-								class="shrink-0 text-[12px] {target.state === 'failed'
+								class="text-right text-[12px] {target.state === 'failed'
 									? 'text-danger'
-									: target.state === 'live'
+									: target.state === 'live' && !target.congested
 										? 'text-success'
-										: 'text-warning'}">{label(target.state)}</span
+										: 'text-warning'}">{label(target)}</span
 							>
 						</div>
-						<p class="mb-1 truncate pl-3.5 font-mono text-[12px] text-muted">{target.host}</p>
-						{#if target.reason && (target.state === 'reconnecting' || target.state === 'failed')}
-							<p class="mb-1 break-words pl-3.5 text-[12px] text-warning">{target.reason}</p>
+						<p class="truncate font-mono text-[12px] text-muted">{target.host}</p>
+						{#if target.skippedFrames > 0}
+							<p class="text-[12px] text-muted">
+								{t('target.skipped', { count: target.skippedFrames })}
+							</p>
 						{/if}
 					{/each}
 				</div>
@@ -412,8 +484,8 @@
 						<span class="text-[12px] font-semibold uppercase tracking-wider text-muted">
 							{t('health.title')}
 						</span>
-						<span class="text-[12px] {healthIssue ? 'text-warning' : 'text-success'}">
-							{healthIssue ? '⚠' : t('health.good')}
+						<span class="text-[12px] {needsAttention ? 'text-warning' : 'text-success'}">
+							{needsAttention ? '⚠' : t('health.good')}
 						</span>
 					</div>
 
@@ -421,8 +493,7 @@
 						<div class="flex justify-between gap-2">
 							<dt class="truncate text-muted">{t('health.bitrate')}</dt>
 							<dd class="shrink-0 text-fg/70">
-								{Math.round(stats.bitrate_kbps)} / {studio.settings.videoBitrateKbps +
-									studio.settings.audioBitrateKbps}
+								{t('status.bitrate', { kbps: Math.round(stats.bitrate_kbps) })}
 							</dd>
 						</div>
 						<div class="flex justify-between gap-2">
@@ -430,29 +501,51 @@
 							<dd class="shrink-0 text-fg/70">{formatBytes(stats.total_bytes)}</dd>
 						</div>
 						<div class="flex justify-between gap-2">
-							<dt class="truncate text-muted">{t('health.droppedNetwork')}</dt>
-							<dd class="shrink-0 {stats.dropped_frames > 0 ? 'text-warning' : 'text-fg/70'}">
+							<dt class="truncate text-muted">{t('health.droppedEncoder')}</dt>
+							<dd
+								class="shrink-0 {broadcast.performance.issue === 'encoder'
+									? 'text-warning'
+									: 'text-fg/70'}"
+							>
 								{stats.dropped_frames}
 							</dd>
 						</div>
 						<div class="flex justify-between gap-2">
+							<dt class="truncate text-muted">{t('health.duplicated')}</dt>
+							<dd class="shrink-0 text-fg/70">{stats.duplicated_frames}</dd>
+						</div>
+						<div class="flex justify-between gap-2">
 							<dt class="truncate text-muted">{t('health.encodingLag')}</dt>
-							<dd class="shrink-0 {stats.backpressure_events > 0 ? 'text-warning' : 'text-fg/70'}">
+							<dd
+								class="shrink-0 {broadcast.performance.issue === 'pipeline'
+									? 'text-warning'
+									: 'text-fg/70'}"
+							>
 								{stats.backpressure_events}
 							</dd>
 						</div>
 						<div class="flex justify-between gap-2">
 							<dt class="truncate text-muted">{t('health.renderingLag')}</dt>
-							<dd class="shrink-0 {renderMissed > 0 ? 'text-warning' : 'text-fg/70'}">
+							<dd
+								class="shrink-0 {broadcast.performance.issue === 'render'
+									? 'text-warning'
+									: 'text-fg/70'}"
+							>
 								{renderMissed}
 							</dd>
 						</div>
-						<div class="flex justify-between gap-2">
-							<dt class="truncate text-muted">{t('health.speed')}</dt>
-							<dd class="shrink-0 {stats.speed < 0.95 ? 'text-warning' : 'text-fg/70'}">
-								{stats.speed.toFixed(2)}×
-							</dd>
-						</div>
+						{#if broadcast.performance.speed !== null}
+							<div class="flex justify-between gap-2">
+								<dt class="truncate text-muted">{t('health.speed')}</dt>
+								<dd class="shrink-0 text-fg/70">{broadcast.performance.speed.toFixed(2)}×</dd>
+							</div>
+						{/if}
+						{#if broadcast.captureRecoveries > 0}
+							<div class="flex justify-between gap-2">
+								<dt class="truncate text-muted">{t('health.captureRecoveries')}</dt>
+								<dd class="shrink-0 text-fg/70">{broadcast.captureRecoveries}</dd>
+							</div>
+						{/if}
 						{#if broadcast.recoveries > 0}
 							<div class="flex justify-between gap-2">
 								<dt class="truncate text-muted">{t('health.recoveries')}</dt>
@@ -460,13 +553,6 @@
 							</div>
 						{/if}
 					</dl>
-
-					{#if healthIssue}
-						<p class="mt-1.5 flex items-start gap-1 text-[12px] leading-snug text-warning">
-							<Icon name="more" size={10} class="mt-px" />
-							{healthMessage}
-						</p>
-					{/if}
 				</div>
 			{/if}
 		</details>

@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	cancelTBar,
+	frameCount,
 	moveTBar,
 	programBlackOpacity,
 	releaseTBar,
 	renderFrame,
 	selectScene,
+	setPreviewThrottled,
 	setStudioMode,
 	snapshotForProgram,
 	startRenderLoop,
@@ -16,7 +18,7 @@ import {
 import { mediaHandleKey } from './media.svelte';
 import { makeLayer, programScene, studio, transportLayer } from './state.svelte';
 
-it('renders only once per output frame when the display tick arrives early', () => {
+function mockRenderLoop(program: boolean, fps: number) {
 	let next: FrameRequestCallback = () => {};
 	vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
 		next = callback;
@@ -34,17 +36,47 @@ it('renders only once per output frame when the display tick arrives early', () 
 	const stop = startRenderLoop(
 		canvas,
 		() => 'missing-scene',
-		false,
-		() => 30
+		program,
+		() => fps
 	);
+	return { fillRect, tick: (now: number) => next(now), stop };
+}
+
+it('renders only once per output frame when the display tick arrives early', () => {
+	const { fillRect, tick, stop } = mockRenderLoop(false, 30);
 	try {
-		for (const now of [32.5, 49.17, 65.83, 82.5, 99.17]) next(now);
+		for (const now of [32.5, 49.17, 65.83, 82.5, 99.17]) tick(now);
 		expect(fillRect).toHaveBeenCalledTimes(3);
 	} finally {
 		stop();
 		vi.unstubAllGlobals();
 	}
 });
+
+it.each([
+	{ program: false, fps: 15, limited: 5 },
+	{ program: false, fps: 1, limited: 1 },
+	{ program: true, fps: 30, limited: 30 }
+])(
+	'limits only the editing preview and restores it on recovery ($program, $fps fps)',
+	({ program, fps, limited }) => {
+		const { fillRect, tick, stop } = mockRenderLoop(program, fps);
+		const start = frameCount();
+		try {
+			setPreviewThrottled(true);
+			for (let i = 1; i <= 60; i++) tick((i * 1000) / 60);
+			expect(fillRect).toHaveBeenCalledTimes(limited);
+			setPreviewThrottled(false);
+			for (let i = 61; i <= 120; i++) tick((i * 1000) / 60);
+			expect(fillRect).toHaveBeenCalledTimes(limited + fps);
+			expect(frameCount() - start).toBe(program ? 2 * fps : 0);
+		} finally {
+			setPreviewThrottled(false);
+			stop();
+			vi.unstubAllGlobals();
+		}
+	}
+);
 
 describe('transitionPlan', () => {
 	it.each(['fade', 'slide'] as const)('plans a %s between two scenes', (type) => {

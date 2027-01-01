@@ -52,6 +52,12 @@ jobs:
       - name: Test Studio native code
         working-directory: studio/src-tauri
         run: cargo test --lib
+      - name: Check audio pairs and RTMP playback with bundled FFmpeg
+        timeout-minutes: 5
+        working-directory: studio/src-tauri
+        env:
+          FFMPEG_PATH: ${{ github.workspace }}/studio/src-tauri/binaries/ffmpeg-${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }}${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: cargo test --lib -- --ignored audio_pair::tests share_copy::tests publisher::tests
       - name: Probe hardware encoding with bundled Windows FFmpeg
         if: runner.os == 'Windows'
         working-directory: studio/src-tauri
